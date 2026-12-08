@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import api, { apiErrorMessage } from '../../api/client';
-import { Reveal } from '../../components/motion';
+import { PatientIcon, getInitials } from './PatientIcons';
 
 const GENDERS = ['MALE', 'FEMALE', 'OTHER'];
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-', 'Unknown'];
@@ -26,7 +26,6 @@ export default function PersonalInfo() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState({ type: '', text: '' });
 
-  // Load patient data from activePatient and localStorage extension
   useEffect(() => {
     if (!activePatient) {
       if (account?.mobile) {
@@ -35,30 +34,58 @@ export default function PersonalInfo() {
       return;
     }
 
+    let mounted = true;
     const savedExtra = localStorage.getItem(`tuskmed_patient_extra_${activePatient.id}`);
-    let extra = {};
+    let localExtra = {};
     if (savedExtra) {
       try {
-        extra = JSON.parse(savedExtra);
-      } catch (e) {
+        localExtra = JSON.parse(savedExtra);
+      } catch {
         // ignore
       }
     }
 
-    setFormData({
-      name: activePatient.name || '',
-      mobile: activePatient.mobile || account?.mobile || '',
-      email: activePatient.email || '',
-      dob: activePatient.dob ? new Date(activePatient.dob).toISOString().slice(0, 10) : '',
-      gender: activePatient.gender || 'FEMALE',
-      state: activePatient.state || '',
-      city: activePatient.city || '',
-      bloodGroup: extra.bloodGroup || 'O+',
-      emergencyName: extra.emergencyName || '',
-      emergencyPhone: extra.emergencyPhone || '',
-      allergies: extra.allergies || '',
-      medicalHistory: extra.medicalHistory || '',
-    });
+    api
+      .get(`/patient-portal/profile-extra/${activePatient.id}`)
+      .then((res) => {
+        if (!mounted) return;
+        const extra = { ...localExtra, ...(res.data?.extra || {}) };
+        setFormData({
+          name: activePatient.name || '',
+          mobile: activePatient.mobile || account?.mobile || '',
+          email: activePatient.email || '',
+          dob: activePatient.dob ? new Date(activePatient.dob).toISOString().slice(0, 10) : '',
+          gender: activePatient.gender || 'FEMALE',
+          state: activePatient.state || '',
+          city: activePatient.city || '',
+          bloodGroup: extra.bloodGroup || 'O+',
+          emergencyName: extra.emergencyName || '',
+          emergencyPhone: extra.emergencyPhone || '',
+          allergies: extra.allergies || '',
+          medicalHistory: extra.medicalHistory || '',
+        });
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setFormData({
+          name: activePatient.name || '',
+          mobile: activePatient.mobile || account?.mobile || '',
+          email: activePatient.email || '',
+          dob: activePatient.dob ? new Date(activePatient.dob).toISOString().slice(0, 10) : '',
+          gender: activePatient.gender || 'FEMALE',
+          state: activePatient.state || '',
+          city: activePatient.city || '',
+          bloodGroup: localExtra.bloodGroup || 'O+',
+          emergencyName: localExtra.emergencyName || '',
+          emergencyPhone: localExtra.emergencyPhone || '',
+          allergies: localExtra.allergies || '',
+          medicalHistory: localExtra.medicalHistory || '',
+        });
+      });
+
+    return () => {
+      mounted = false;
+    };
   }, [activePatient, account]);
 
   const handleChange = (field, val) => {
@@ -81,7 +108,6 @@ export default function PersonalInfo() {
       let savedPatient = null;
 
       if (activePatient) {
-        // 1. Update basic backend patient fields
         const res = await api.put(`/patients/${activePatient.id}`, {
           name: formData.name,
           mobile: formData.mobile,
@@ -92,13 +118,10 @@ export default function PersonalInfo() {
           city: formData.city,
         });
         savedPatient = res.data.patient;
-
-        // Update in memory patients state
         setPatients((prev) =>
           prev.map((p) => (p.id === activePatient.id ? { ...p, ...savedPatient } : p))
         );
       } else {
-        // Create primary patient profile for this account
         const res = await api.post('/patients', {
           name: formData.name,
           mobile: formData.mobile || undefined,
@@ -113,25 +136,23 @@ export default function PersonalInfo() {
         await switchActivePatient(savedPatient.id);
       }
 
-      // 2. Persist extended medical and emergency information in localStorage per patient
       if (savedPatient?.id) {
-        localStorage.setItem(
-          `tuskmed_patient_extra_${savedPatient.id}`,
-          JSON.stringify({
-            bloodGroup: formData.bloodGroup,
-            emergencyName: formData.emergencyName,
-            emergencyPhone: formData.emergencyPhone,
-            allergies: formData.allergies,
-            medicalHistory: formData.medicalHistory,
-          })
-        );
+        const extraPayload = {
+          bloodGroup: formData.bloodGroup,
+          emergencyName: formData.emergencyName,
+          emergencyPhone: formData.emergencyPhone,
+          allergies: formData.allergies,
+          medicalHistory: formData.medicalHistory,
+        };
+        await api.put(`/patient-portal/profile-extra/${savedPatient.id}`, extraPayload).catch(() => {});
+        localStorage.setItem(`tuskmed_patient_extra_${savedPatient.id}`, JSON.stringify(extraPayload));
       }
 
       setMessage({
         type: 'success',
         text: activePatient
-          ? 'Personal information updated successfully!'
-          : 'Primary patient profile created and activated successfully!',
+          ? 'Personal information saved.'
+          : 'Primary patient profile created and activated.',
       });
       await refresh();
     } catch (err) {
@@ -142,101 +163,96 @@ export default function PersonalInfo() {
   };
 
   const completionPct = calculateCompletion();
-  const initials = activePatient?.name
-    ? activePatient.name.split(' ').filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase()
-    : formData.name
-    ? formData.name.split(' ').filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase()
-    : 'PT';
+  const initials = getInitials(activePatient?.name || formData.name, 'PT');
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto">
-      <Reveal>
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900">Personal Information</h1>
-            <p className="text-slate-500 text-sm">
-              Manage personal details, contact info, and medical records for{' '}
-              <strong className="text-slate-700">{activePatient?.name || formData.name || 'Your Profile'}</strong>.
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="text-xs text-slate-500 font-medium">Profile Completeness:</span>
-            <div className="w-28 bg-slate-200 rounded-full h-2.5 overflow-hidden">
-              <div
-                className={`h-2.5 rounded-full transition-all duration-500 ${
-                  completionPct >= 80 ? 'bg-green-500' : completionPct >= 50 ? 'bg-amber-500' : 'bg-brand-500'
-                }`}
-                style={{ width: `${completionPct}%` }}
-              />
-            </div>
-            <span className="text-xs font-bold text-slate-700">{completionPct}%</span>
-          </div>
+    <div className="space-y-5 max-w-4xl">
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Personal information</h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Demographics, contact details, and medical background for{' '}
+            <span className="font-medium text-slate-700">{activePatient?.name || formData.name || 'your profile'}</span>.
+          </p>
         </div>
-      </Reveal>
+
+        <div className="flex items-center gap-2.5 self-start sm:self-auto">
+          <span className="text-xs text-slate-500">Completeness</span>
+          <div className="w-24 bg-slate-200/80 rounded-full h-2 overflow-hidden">
+            <div
+              className="h-2 rounded-full bg-teal-700 transition-all duration-300"
+              style={{ width: `${completionPct}%` }}
+            />
+          </div>
+          <span className="text-xs font-semibold text-slate-700 tabular-nums">{completionPct}%</span>
+        </div>
+      </header>
 
       {message.text && (
         <div
-          className={`p-4 rounded-xl border text-sm flex items-center gap-2 ${
+          role={message.type === 'error' ? 'alert' : 'status'}
+          className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-sm ${
             message.type === 'success'
-              ? 'bg-green-50 border-green-200 text-green-800'
-              : 'bg-red-50 border-red-200 text-red-800'
+              ? 'bg-teal-50 border-teal-200 text-teal-900'
+              : 'bg-rose-50 border-rose-200 text-rose-800'
           }`}
         >
-          <span>{message.type === 'success' ? '✓' : '⚠️'}</span>
+          <PatientIcon name={message.type === 'success' ? 'check' : 'alert'} className="h-4 w-4 shrink-0" />
           <span>{message.text}</span>
         </div>
       )}
 
-      {/* Header Profile Badge */}
-      <div className="card bg-gradient-to-r from-brand-50/70 via-white to-brand-50/40 border-brand-100 flex flex-col sm:flex-row items-center gap-5">
-        <div className="h-16 w-16 rounded-2xl bg-brand-600 text-white flex items-center justify-center font-display font-bold text-xl shadow-md">
+      {/* Profile Summary Card */}
+      <div className="card flex flex-col sm:flex-row sm:items-center gap-4">
+        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-teal-50 border border-teal-100 text-lg font-semibold text-teal-800">
           {initials}
         </div>
-        <div className="space-y-1 text-center sm:text-left flex-1">
-          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-            <h2 className="text-xl font-bold text-slate-900">{activePatient?.name || formData.name || 'Create Primary Profile'}</h2>
-            <span className="badge bg-brand-100 text-brand-700 font-medium text-xs">
-              {activePatient ? 'Active Profile' : 'New Profile'}
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-lg font-semibold text-slate-900">
+              {activePatient?.name || formData.name || 'Create primary profile'}
+            </h2>
+            <span className="rounded bg-teal-50 border border-teal-200/70 px-2 py-0.5 text-[11px] font-medium text-teal-800">
+              {activePatient ? 'Active' : 'New'}
             </span>
             {activePatient && (
-              <span className="badge bg-slate-100 text-slate-600 text-xs">ID: {activePatient.id.slice(0, 8)}</span>
+              <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-mono text-slate-600">
+                ID {activePatient.id.slice(0, 8)}
+              </span>
             )}
           </div>
-          <p className="text-sm text-slate-500">
-            {activePatient?.age !== undefined ? `${activePatient.age} yrs` : '—'} &middot;{' '}
-            {formData.gender ? formData.gender.charAt(0) + formData.gender.slice(1).toLowerCase() : '—'} &middot;{' '}
-            {formData.bloodGroup || 'Blood Group N/A'} &middot;{' '}
-            {formData.city ? `${formData.city}, ${formData.state || ''}` : 'Location not set'}
+          <p className="text-xs text-slate-500">
+            {activePatient?.age !== undefined ? `${activePatient.age} yrs` : '—'} ·{' '}
+            {formData.gender ? formData.gender.charAt(0) + formData.gender.slice(1).toLowerCase() : '—'} ·{' '}
+            Blood group {formData.bloodGroup || 'N/A'} ·{' '}
+            {formData.city ? `${formData.city}${formData.state ? `, ${formData.state}` : ''}` : 'Location not set'}
           </p>
         </div>
       </div>
 
-      <form onSubmit={handleSave} className="space-y-6">
-        {/* Section 1: Basic Information */}
-        <div className="card space-y-4">
-          <div className="flex items-center gap-2 pb-2 border-b border-slate-100">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5 text-brand-600">
-              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-              <circle cx="12" cy="7" r="4" />
-            </svg>
-            <h3 className="font-semibold text-slate-900">Basic & Demographic Details</h3>
+      <form onSubmit={handleSave} className="space-y-5">
+        {/* Section 1 */}
+        <section className="card space-y-4">
+          <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+            <PatientIcon name="user" className="h-4 w-4 text-teal-700" />
+            <h3 className="text-sm font-semibold text-slate-900">Basic &amp; demographic details</h3>
           </div>
 
           <div className="grid sm:grid-cols-2 gap-4">
             <div>
-              <label className="label">Full Name *</label>
+              <label className="label">Full name *</label>
               <input
                 type="text"
                 required
                 className="input"
                 value={formData.name}
                 onChange={(e) => handleChange('name', e.target.value)}
-                placeholder="e.g. John Doe"
+                placeholder="Full legal name"
               />
             </div>
 
             <div>
-              <label className="label">Date of Birth *</label>
+              <label className="label">Date of birth *</label>
               <input
                 type="date"
                 required
@@ -263,34 +279,30 @@ export default function PersonalInfo() {
             </div>
 
             <div>
-              <label className="label">Blood Group</label>
+              <label className="label">Blood group</label>
               <select
                 className="input"
                 value={formData.bloodGroup}
                 onChange={(e) => handleChange('bloodGroup', e.target.value)}
               >
                 {BLOOD_GROUPS.map((bg) => (
-                  <option key={bg} value={bg}>
-                    {bg}
-                  </option>
+                  <option key={bg} value={bg}>{bg}</option>
                 ))}
               </select>
             </div>
           </div>
-        </div>
+        </section>
 
-        {/* Section 2: Contact & Address */}
-        <div className="card space-y-4">
-          <div className="flex items-center gap-2 pb-2 border-b border-slate-100">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5 text-brand-600">
-              <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
-            </svg>
-            <h3 className="font-semibold text-slate-900">Contact & Address Details</h3>
+        {/* Section 2 */}
+        <section className="card space-y-4">
+          <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+            <PatientIcon name="phone" className="h-4 w-4 text-teal-700" />
+            <h3 className="text-sm font-semibold text-slate-900">Contact &amp; address</h3>
           </div>
 
           <div className="grid sm:grid-cols-2 gap-4">
             <div>
-              <label className="label">Phone / Mobile Number</label>
+              <label className="label">Mobile number</label>
               <input
                 type="tel"
                 className="input"
@@ -301,7 +313,7 @@ export default function PersonalInfo() {
             </div>
 
             <div>
-              <label className="label">Email Address</label>
+              <label className="label">Email address</label>
               <input
                 type="email"
                 className="input"
@@ -333,31 +345,29 @@ export default function PersonalInfo() {
               />
             </div>
           </div>
-        </div>
+        </section>
 
-        {/* Section 3: Emergency & Clinical Info */}
-        <div className="card space-y-4">
-          <div className="flex items-center gap-2 pb-2 border-b border-slate-100">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5 text-brand-600">
-              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-            </svg>
-            <h3 className="font-semibold text-slate-900">Emergency & Clinical Background</h3>
+        {/* Section 3 */}
+        <section className="card space-y-4">
+          <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+            <PatientIcon name="shield" className="h-4 w-4 text-teal-700" />
+            <h3 className="text-sm font-semibold text-slate-900">Emergency &amp; clinical background</h3>
           </div>
 
           <div className="grid sm:grid-cols-2 gap-4">
             <div>
-              <label className="label">Emergency Contact Name</label>
+              <label className="label">Emergency contact name</label>
               <input
                 type="text"
                 className="input"
                 value={formData.emergencyName}
                 onChange={(e) => handleChange('emergencyName', e.target.value)}
-                placeholder="Spouse / Parent / Sibling Name"
+                placeholder="Spouse, parent, or relative"
               />
             </div>
 
             <div>
-              <label className="label">Emergency Contact Phone</label>
+              <label className="label">Emergency contact phone</label>
               <input
                 type="tel"
                 className="input"
@@ -369,46 +379,35 @@ export default function PersonalInfo() {
           </div>
 
           <div>
-            <label className="label">Known Drug / Food Allergies</label>
+            <label className="label">Known drug or food allergies</label>
             <input
               type="text"
               className="input"
               value={formData.allergies}
               onChange={(e) => handleChange('allergies', e.target.value)}
-              placeholder="e.g. Penicillin, Peanuts, Dust (or None)"
+              placeholder="e.g. Penicillin, Peanuts (or None)"
             />
           </div>
 
           <div>
-            <label className="label">Pre-existing Conditions / Medical History</label>
+            <label className="label">Pre-existing conditions or medical history</label>
             <textarea
               rows={3}
               className="input"
               value={formData.medicalHistory}
               onChange={(e) => handleChange('medicalHistory', e.target.value)}
-              placeholder="e.g. Hypertension (5 yrs), Type-2 Diabetes, Asthma, Previous surgeries..."
+              placeholder="e.g. Hypertension, Type-2 Diabetes, Asthma, previous surgeries..."
             />
           </div>
-        </div>
+        </section>
 
-        {/* Action Button */}
-        <div className="flex justify-end gap-3">
+        <div className="flex justify-end">
           <button
             type="submit"
             disabled={saving || !formData.name || !formData.dob}
-            className="btn-primary min-w-[160px] flex items-center justify-center gap-2"
+            className="btn-primary min-w-[160px]"
           >
-            {saving ? (
-              <>
-                <svg className="animate-spin h-4 w-4 text-white" viewBox="0 0 24 24" fill="none">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                </svg>
-                Saving Changes...
-              </>
-            ) : (
-              'Save Personal Info'
-            )}
+            {saving ? 'Saving changes…' : 'Save changes'}
           </button>
         </div>
       </form>

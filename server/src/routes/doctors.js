@@ -1,6 +1,6 @@
 const express = require('express');
 const prisma = require('../db/prisma');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, optionalAuth } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -23,6 +23,7 @@ function serializeDoctor(doctor, nextSlot) {
     speciality: doctor.speciality?.name,
     specialityId: doctor.specialityId,
     fee: doctor.fee,
+    clinicFee: doctor.clinicFee,
     rating: doctor.rating,
     languages: doctor.languages,
     experienceYrs: doctor.experienceYrs,
@@ -37,14 +38,35 @@ function serializeDoctor(doctor, nextSlot) {
   };
 }
 
+function istDateString(d = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(d);
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  return `${map.year}-${map.month}-${map.day}`;
+}
+
+function isValidIsoDate(dateStr) {
+  if (typeof dateStr !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const check = new Date(Date.UTC(y, m - 1, d));
+  return check.getUTCFullYear() === y && check.getUTCMonth() + 1 === m && check.getUTCDate() === d;
+}
+
 /**
  * Our Doctors: browse/search/filter by speciality and availability.
  * `availableOnly=true` restricts to doctors that currently have at least
  * one AVAILABLE future slot.
  */
-router.get('/', requireAuth, async (req, res, next) => {
+router.get('/', optionalAuth, async (req, res, next) => {
   try {
     const { specialityId, q, availableOnly, mode } = req.query;
+    if (mode !== undefined && mode !== '' && !['VIDEO', 'IN_CLINIC'].includes(String(mode))) {
+      return res.status(400).json({ error: { message: 'Invalid consultation mode', code: 'INVALID_MODE' } });
+    }
 
     const doctors = await prisma.doctor.findMany({
       where: {
@@ -72,9 +94,8 @@ router.get('/', requireAuth, async (req, res, next) => {
       });
       let nextSlot = candidates.find((s) => !isBlocked(blockedPeriods, s.start, s.mode)) || null;
       if (!nextSlot) {
-        const todayStr = now.toISOString().split('T')[0];
-        const tomorrow = new Date(now.getTime() + 86400000);
-        const tomorrowStr = tomorrow.toISOString().split('T')[0];
+        const todayStr = istDateString(now);
+        const tomorrowStr = istDateString(new Date(now.getTime() + 86400000));
         await ensureDoctorSlotsForDate(doctor.id, todayStr);
         await ensureDoctorSlotsForDate(doctor.id, tomorrowStr);
         const freshCandidates = await prisma.slot.findMany({
@@ -105,22 +126,28 @@ router.get('/:id', requireAuth, async (req, res, next) => {
       where: { id: req.params.id },
       include: { speciality: true },
     });
-    if (!doctor) return res.status(404).json({ error: { message: 'Doctor not found', code: 'NOT_FOUND' } });
-    let nextSlot = await prisma.slot.findFirst({
-      where: { doctorId: doctor.id, status: 'AVAILABLE', start: { gte: new Date() } },
+    if (!doctor || !doctor.active) {
+      return res.status(404).json({ error: { message: 'Doctor not found', code: 'NOT_FOUND' } });
+    }
+    const now = new Date();
+    const blockedPeriods = await getBlockedPeriods(doctor.id);
+    const candidates = await prisma.slot.findMany({
+      where: { doctorId: doctor.id, status: 'AVAILABLE', start: { gte: now } },
       orderBy: { start: 'asc' },
+      take: 20,
     });
+    let nextSlot = candidates.find((s) => !isBlocked(blockedPeriods, s.start, s.mode)) || null;
     if (!nextSlot) {
-      const now = new Date();
-      const todayStr = now.toISOString().split('T')[0];
-      const tomorrow = new Date(now.getTime() + 86400000);
-      const tomorrowStr = tomorrow.toISOString().split('T')[0];
+      const todayStr = istDateString(now);
+      const tomorrowStr = istDateString(new Date(now.getTime() + 86400000));
       await ensureDoctorSlotsForDate(doctor.id, todayStr);
       await ensureDoctorSlotsForDate(doctor.id, tomorrowStr);
-      nextSlot = await prisma.slot.findFirst({
+      const freshCandidates = await prisma.slot.findMany({
         where: { doctorId: doctor.id, status: 'AVAILABLE', start: { gte: now } },
         orderBy: { start: 'asc' },
+        take: 20,
       });
+      nextSlot = freshCandidates.find((s) => !isBlocked(blockedPeriods, s.start, s.mode)) || null;
     }
     res.json({ doctor: serializeDoctor(doctor, nextSlot) });
   } catch (err) {
@@ -163,42 +190,60 @@ const DEFAULT_SCHEDULE = [
   { hour: 16, minute: 30, duration: 30, mode: 'VIDEO' },
 ];
 
+const pendingSlotSeeds = new Map();
+
 async function ensureDoctorSlotsForDate(doctorId, dateStr) {
-  try {
-    const parts = String(dateStr).split('-');
-    if (parts.length !== 3) return;
-    const year = parseInt(parts[0], 10);
-    const month = parseInt(parts[1], 10);
-    const day = parseInt(parts[2], 10);
-    if (!year || !month || !day) return;
+  if (!isValidIsoDate(dateStr)) return;
+  const todayStr = istDateString(new Date());
+  const maxDateStr = istDateString(new Date(Date.now() + 90 * 86400000));
+  if (dateStr < todayStr || dateStr > maxDateStr) return;
 
-    const dayStart = new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0));
-    const dayEnd = new Date(Date.UTC(year, month - 1, day, 23, 59, 59, 999));
-
-    const count = await prisma.slot.count({
-      where: {
-        doctorId,
-        start: { gte: dayStart, lte: dayEnd },
-      },
-    });
-
-    if (count === 0) {
-      const data = DEFAULT_SCHEDULE.map((s) => {
-        const start = new Date(Date.UTC(year, month - 1, day, s.hour, s.minute, 0, 0));
-        const end = new Date(start.getTime() + s.duration * 60000);
-        return {
-          doctorId,
-          start,
-          end,
-          mode: s.mode,
-          status: 'AVAILABLE',
-        };
-      });
-      await prisma.slot.createMany({ data, skipDuplicates: true });
-    }
-  } catch (err) {
-    // Non-fatal if slot creation fails
+  const lockKey = `${doctorId}:${dateStr}`;
+  if (pendingSlotSeeds.has(lockKey)) {
+    return pendingSlotSeeds.get(lockKey);
   }
+
+  const job = (async () => {
+    try {
+      const doctor = await prisma.doctor.findUnique({ where: { id: doctorId }, select: { id: true, active: true } });
+      if (!doctor || !doctor.active) return;
+
+      const [year, month, day] = dateStr.split('-').map(Number);
+      const dayStart = new Date(`${dateStr}T00:00:00.000+05:30`);
+      const dayEnd = new Date(`${dateStr}T23:59:59.999+05:30`);
+
+      await prisma.$transaction(async (tx) => {
+        const count = await tx.slot.count({
+          where: {
+            doctorId,
+            start: { gte: dayStart, lte: dayEnd },
+          },
+        });
+
+        if (count === 0) {
+          const data = DEFAULT_SCHEDULE.map((s) => {
+            const start = new Date(Date.UTC(year, month - 1, day, s.hour, s.minute, 0, 0));
+            const end = new Date(start.getTime() + s.duration * 60000);
+            return {
+              doctorId,
+              start,
+              end,
+              mode: s.mode,
+              status: 'AVAILABLE',
+            };
+          });
+          await tx.slot.createMany({ data, skipDuplicates: true });
+        }
+      }, { isolationLevel: 'Serializable' });
+    } catch {
+      // Non-fatal if concurrent seed or serialization conflict occurs
+    }
+  })().finally(() => {
+    pendingSlotSeeds.delete(lockKey);
+  });
+
+  pendingSlotSeeds.set(lockKey, job);
+  return job;
 }
 
 /**
@@ -209,15 +254,19 @@ router.get('/:id/slots', requireAuth, async (req, res, next) => {
   try {
     const { date, mode } = req.query;
     if (!date) return res.status(400).json({ error: { message: 'date is required', code: 'MISSING_DATE' } });
+    if (mode !== undefined && mode !== '' && !['VIDEO', 'IN_CLINIC'].includes(String(mode))) {
+      return res.status(400).json({ error: { message: 'Invalid consultation mode', code: 'INVALID_MODE' } });
+    }
 
-    await ensureDoctorSlotsForDate(req.params.id, String(date));
-
-    const dayStartIst = new Date(`${date}T00:00:00.000+05:30`);
-    const dayEndIst = new Date(`${date}T23:59:59.999+05:30`);
-
-    if (Number.isNaN(dayStartIst.getTime())) {
+    const dateStr = String(date);
+    if (!isValidIsoDate(dateStr)) {
       return res.status(400).json({ error: { message: 'Invalid date', code: 'INVALID_DATE' } });
     }
+
+    const dayStartIst = new Date(`${dateStr}T00:00:00.000+05:30`);
+    const dayEndIst = new Date(`${dateStr}T23:59:59.999+05:30`);
+
+    await ensureDoctorSlotsForDate(req.params.id, dateStr);
 
     const slots = await prisma.slot.findMany({
       where: {

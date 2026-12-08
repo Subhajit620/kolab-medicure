@@ -176,7 +176,9 @@ model BlockedPeriod {
   @@index([doctorId, startDate, endDate])
 }
 
-// A slot fills exactly one appointment - enforced by Appointment.slotId being @unique.
+// A slot fills at most one non-cancelled appointment (enforced by partial unique
+// index appointment_active_slot_unique). Uniqueness on (doctorId, start, mode)
+// prevents duplicate slot creation races.
 model Slot {
   id            String          @id @default(uuid())
   doctorId      String
@@ -191,6 +193,7 @@ model Slot {
 
   appointments Appointment[]
 
+  @@unique([doctorId, start, mode])
   @@index([doctorId, start, mode, status])
 }
 
@@ -229,6 +232,7 @@ model Appointment {
 
   @@index([patientId])
   @@index([doctorId])
+  @@index([slotId])
   @@index([status])
 }
 
@@ -246,6 +250,8 @@ model Payment {
   gatewayPaymentId String?
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
+
+  @@index([gatewayOrderId])
 }
 
 model PromoCode {
@@ -288,6 +294,8 @@ model Document {
   fileName      String
   sizeBytes     Int
   uploadedAt    DateTime    @default(now())
+
+  @@index([fileUrl])
 }
 
 // Post Query - free text symptom routing (distinct from support tickets)
@@ -303,6 +311,8 @@ model Query {
   matchedSpecialityId String?
   status              String   @default("ROUTED")
   createdAt           DateTime @default(now())
+
+  @@index([attachmentUrl])
 }
 
 // Help & Support tickets (distinct from clinical Post Query)

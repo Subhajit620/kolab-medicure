@@ -2,6 +2,20 @@ const {
   app, prisma, loginAsNewPatient, makeSpecialityAndDoctor, makeFutureSlot, registerPatientProfile,
 } = require('./helpers');
 const request = require('supertest');
+const { createHmac } = require('node:crypto');
+const env = require('../src/config/env');
+const { sweepExpiredLocks } = require('../src/jobs/slotSweeper');
+
+async function bookVideo() {
+  const { doctor } = await makeSpecialityAndDoctor();
+  const slot = await makeFutureSlot(doctor.id);
+  const patient = await loginAsNewPatient();
+  await registerPatientProfile(patient.agent);
+  const { body } = await patient.agent.post('/api/appointments/book')
+    .send({ doctorId: doctor.id, slotId: slot.id, mode: 'VIDEO' }).expect(201);
+  expect(body).toMatchObject({ status: 'PENDING_PAYMENT', paymentRequired: true });
+  return { ...body, slot, patient };
+}
 
 describe('Slot lock + payment path', () => {
   test('booking locks the slot, and a second patient cannot book the same slot', async () => {
@@ -62,7 +76,7 @@ describe('Slot lock + payment path', () => {
   });
 
   test('failed payment releases the slot back to AVAILABLE, and it can be rebooked', async () => {
-    const { doctor } = await makeSpecialityAndDoctor();
+    const { doctor } = await makeSpecialityAndDoctor({ clinicFee: 400 });
     const slot = await makeFutureSlot(doctor.id, { mode: 'IN_CLINIC' });
     const patient = await loginAsNewPatient();
     await registerPatientProfile(patient.agent);
@@ -90,6 +104,90 @@ describe('Slot lock + payment path', () => {
       doctorId: doctor.id, slotId: slot.id, mode: 'IN_CLINIC',
     });
     expect(rebookRes.status).toBe(201);
+  });
+
+  test('a different checkout order cannot confirm or cancel a reservation', async () => {
+    const booking = await bookVideo();
+    await booking.patient.agent.post(`/api/appointments/${booking.appointmentId}/confirm-payment`)
+      .send({ gatewayPaymentId: 'pay_wrong_order', gatewayOrderId: 'another-order', mockOutcome: 'success' })
+      .expect(400);
+    expect(await prisma.appointment.findUnique({ where: { id: booking.appointmentId } }))
+      .toMatchObject({ status: 'PENDING_PAYMENT' });
+  });
+
+  test('unsigned webhooks fail closed and signed intermediate events leave the booking pending', async () => {
+    const booking = await bookVideo();
+    const original = env.razorpay.webhookSecret;
+    const payload = (event, status) => JSON.stringify({
+      event,
+      payload: { payment: { entity: { order_id: booking.order.id, id: 'pay_webhook', status, amount: booking.order.amount, currency: 'INR' } } },
+    });
+    const webhook = (body, signature) => request(app).post('/api/payments/webhook')
+      .set('Content-Type', 'application/json').set('X-Razorpay-Signature', signature).send(body);
+    try {
+      env.razorpay.webhookSecret = '';
+      await webhook(payload('payment.captured', 'captured'), '').expect(400);
+      env.razorpay.webhookSecret = 'test-webhook-secret';
+      const sign = (body) => createHmac('sha256', env.razorpay.webhookSecret).update(body).digest('hex');
+      const authorized = payload('payment.authorized', 'authorized');
+      await webhook(authorized, sign(authorized)).expect(200);
+      expect(await prisma.appointment.findUnique({ where: { id: booking.appointmentId } }))
+        .toMatchObject({ status: 'PENDING_PAYMENT' });
+      const captured = payload('payment.captured', 'captured');
+      await webhook(captured, sign(captured)).expect(200);
+      await webhook(captured, sign(captured)).expect(200);
+      expect(await prisma.appointment.findUnique({ where: { id: booking.appointmentId } }))
+        .toMatchObject({ status: 'CONFIRMED' });
+    } finally {
+      env.razorpay.webhookSecret = original;
+    }
+  });
+
+  test('the expiry job cannot release a slot after its stale appointment snapshot is confirmed', async () => {
+    const booking = await bookVideo();
+    await prisma.slot.update({
+      where: { id: booking.slot.id },
+      data: { lockExpiresAt: new Date(Date.now() - 1000) },
+    });
+    const stale = await prisma.appointment.findUnique({
+      where: { id: booking.appointmentId },
+      include: { slot: true },
+    });
+    await booking.patient.agent.post(`/api/appointments/${booking.appointmentId}/confirm-payment`)
+      .send({ gatewayPaymentId: 'pay_before_expiry', gatewayOrderId: booking.order.id, mockOutcome: 'success' })
+      .expect(200);
+    const lookup = jest.spyOn(prisma.appointment, 'findMany').mockResolvedValueOnce([stale]);
+    try {
+      await sweepExpiredLocks();
+    } finally {
+      lookup.mockRestore();
+    }
+    expect(await prisma.slot.findUnique({ where: { id: booking.slot.id } })).toMatchObject({ status: 'BOOKED' });
+    expect(await prisma.appointment.findUnique({ where: { id: booking.appointmentId } })).toMatchObject({ status: 'CONFIRMED' });
+  });
+
+  test('the expiry job releases an unpaid reservation with a matching expired lock', async () => {
+    const booking = await bookVideo();
+    await prisma.slot.update({
+      where: { id: booking.slot.id },
+      data: { lockExpiresAt: new Date(Date.now() - 1000) },
+    });
+    await sweepExpiredLocks();
+    expect(await prisma.slot.findUnique({ where: { id: booking.slot.id } })).toMatchObject({ status: 'AVAILABLE' });
+    expect(await prisma.appointment.findUnique({ where: { id: booking.appointmentId } })).toMatchObject({ status: 'CANCELLED' });
+  });
+
+  test('an appointment with a zero fee confirms without creating a gateway order', async () => {
+    const { doctor } = await makeSpecialityAndDoctor({ clinicFee: 0 });
+    const slot = await makeFutureSlot(doctor.id, { mode: 'IN_CLINIC' });
+    const patient = await loginAsNewPatient();
+    await registerPatientProfile(patient.agent);
+    const response = await patient.agent.post('/api/appointments/book')
+      .send({ doctorId: doctor.id, slotId: slot.id, mode: 'IN_CLINIC' }).expect(201);
+    expect(response.body).toMatchObject({ status: 'CONFIRMED', amountDue: 0, paymentRequired: false });
+    expect(response.body).not.toHaveProperty('order');
+    expect(await prisma.payment.findUnique({ where: { appointmentId: response.body.appointmentId } }))
+      .toMatchObject({ status: 'SUCCESS', gateway: 'complimentary', gatewayOrderId: null });
   });
 
   test('a promo code updates the fee shown before commit, and an expired code is rejected', async () => {

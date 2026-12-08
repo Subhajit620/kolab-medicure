@@ -1,6 +1,8 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
+import CapsuleSplash from './components/CapsuleSplash';
 import Layout from './components/Layout';
+import LandingPage from './pages/LandingPage';
 import Login from './pages/Login';
 
 import PatientLayout from './pages/patient/PatientLayout';
@@ -8,7 +10,6 @@ import PatientDashboard from './pages/patient/Dashboard';
 import PersonalInfo from './pages/patient/PersonalInfo';
 import RegisterPatient from './pages/patient/RegisterPatient';
 import ChangePatient from './pages/patient/ChangePatient';
-import Patients from './pages/patient/Patients';
 import Doctors from './pages/patient/Doctors';
 import PastAppointmentsAndPrescriptions from './pages/patient/PastAppointmentsAndPrescriptions';
 import PostQuery from './pages/patient/PostQuery';
@@ -18,7 +19,6 @@ import HealthMonitoring from './pages/patient/HealthMonitoring';
 import BookAppointment from './pages/patient/BookAppointment';
 import Appointments from './pages/patient/Appointments';
 import AppointmentDetail from './pages/patient/AppointmentDetail';
-import VideoCall from './pages/patient/VideoCall';
 import Support from './pages/patient/Support';
 import Messages from './pages/patient/Messages';
 
@@ -41,7 +41,7 @@ function Protected({ roles, children }) {
   if (loading) return <div className="p-8 text-center text-slate-500">Loading...</div>;
   if (!account) return <Navigate to="/login" replace />;
   if (!account.acceptedPolicy) return <Navigate to="/login" replace />;
-  if (roles && !roles.includes(account.role) && account.role !== 'ADMIN') {
+  if (roles && !roles.includes(account.role)) {
     if (account.role === 'DOCTOR') return <Navigate to="/doctor" replace />;
     if (account.role === 'ADMIN') return <Navigate to="/admin" replace />;
     return <Navigate to="/patient" replace />;
@@ -61,11 +61,18 @@ function HomeRedirect() {
 
 export default function App() {
   return (
-    <Routes>
+    <>
+      <CapsuleSplash />
+      <Routes>
+      <Route path="/" element={<LandingPage />} />
       <Route path="/login" element={<Login />} />
 
+      {/* Full-screen consultation room for Video Consultations (outside portal header/footer) */}
+      <Route path="/consultation/:id" element={<ConsultationRoom />} />
+      <Route path="/patient/appointments/:id/call" element={<ConsultationRoom />} />
+
       <Route element={<Layout />}>
-        <Route path="/" element={<HomeRedirect />} />
+        <Route path="/home" element={<HomeRedirect />} />
 
         <Route path="/patient" element={<Protected roles={['PATIENT']}><PatientLayout /></Protected>}>
           {/* 1. Dashboard */}
@@ -112,10 +119,6 @@ export default function App() {
           <Route path="book" element={<BookAppointment />} />
         </Route>
 
-        {/* Full-screen consultation room for Video Consultations (accessible directly via WhatsApp / Message Box link) */}
-        <Route path="/consultation/:id" element={<ConsultationRoom />} />
-        <Route path="/patient/appointments/:id/call" element={<ConsultationRoom />} />
-
         <Route path="/doctor" element={<Protected roles={['DOCTOR']}><DoctorLayout /></Protected>}>
           <Route index element={<DoctorDashboard />} />
           <Route path="past-appointments" element={<DoctorPastAppointments />} />
@@ -133,5 +136,6 @@ export default function App() {
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </>
   );
 }

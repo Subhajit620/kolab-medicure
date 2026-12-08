@@ -19,3 +19,20 @@ export function getSocket() {
   }
   return socket;
 }
+
+export function resetSocket() {
+  if (socket) {
+    socket.disconnect();
+    socket.off();
+    socket = null;
+  }
+}
+
+export function createConsultationSocket() {
+  return io('/', {
+    withCredentials: true,
+    autoConnect: false,
+    forceNew: true,
+    transports: ['websocket', 'polling'],
+  });
+}

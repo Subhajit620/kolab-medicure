@@ -1,6 +1,6 @@
 const prisma = require('../db/prisma');
 const { formatMeetingUrl } = require('../integrations/whatsapp');
-const { broadcastConsultationEvent } = require('../realtime/io');
+const { broadcastConsultationEventToRole } = require('../realtime/io');
 
 function cleanDoctorName(name) {
   if (!name) return 'Doctor';
@@ -95,19 +95,30 @@ async function createReminderBoxMessages({
 }) {
   if (!appointmentId || !start) return;
 
+  const existing = await prisma.message.findFirst({
+    where: {
+      appointmentId,
+      senderId: { in: ['SYSTEM_PATIENT', 'SYSTEM_DOCTOR'] },
+      body: { contains: 'Reminder!' },
+    },
+  });
+  if (existing) return;
+
   const doc = cleanDoctorName(doctorName);
   const patient = String(patientName || 'Patient').trim();
   const { dateStr, timeStr } = formatDateTime(start);
   const isVideo = mode === 'VIDEO';
   const joinUrl = isVideo ? formatMeetingUrl(meetingUrl, appointmentId) : '';
   const doctorJoinUrl = joinUrl ? `${joinUrl}${joinUrl.includes('?') ? '&' : '?'}role=DOCTOR` : '';
+  const minsRemaining = Math.max(1, Math.round((new Date(start).getTime() - Date.now()) / 60000));
+  const startsText = minsRemaining <= 1 ? 'starts shortly' : `starts in ${minsRemaining} minutes`;
 
   const patientReminderBody = isVideo
-    ? `⏰ Appointment Reminder!\nHi ${patient}, your Video Consultation with Dr. ${doc} starts in 15 minutes (${dateStr} at ${timeStr}).\n\n🎥 Join Video Call Now: ${joinUrl}`
+    ? `⏰ Appointment Reminder!\nHi ${patient}, your Video Consultation with Dr. ${doc} ${startsText} (${dateStr} at ${timeStr}).\n\n🎥 Join Video Call Now: ${joinUrl}`
     : `⏰ Appointment Reminder!\nHi ${patient}, your In-Clinic Visit with Dr. ${doc} is scheduled at ${timeStr} today (${dateStr}).`;
 
   const doctorReminderBody = isVideo
-    ? `⏰ Consultation Reminder!\nHello Dr. ${doc}, your Video Consultation with patient ${patient} starts in 15 minutes (${dateStr} at ${timeStr}).\n\n🎥 Join Consultation Room: ${doctorJoinUrl}`
+    ? `⏰ Consultation Reminder!\nHello Dr. ${doc}, your Video Consultation with patient ${patient} ${startsText} (${dateStr} at ${timeStr}).\n\n🎥 Join Consultation Room: ${doctorJoinUrl}`
     : `⏰ Consultation Reminder!\nHello Dr. ${doc}, your In-Clinic Visit with patient ${patient} is scheduled at ${timeStr} today (${dateStr}).`;
 
   const [patientMsg, doctorMsg] = await prisma.$transaction([
@@ -130,8 +141,12 @@ async function createReminderBoxMessages({
   ]);
 
   try {
-    broadcastConsultationEvent(appointmentId, 'consultation:chat', patientMsg);
-    broadcastConsultationEvent(appointmentId, 'consultation:chat', doctorMsg);
+    broadcastConsultationEventToRole(appointmentId, 'PATIENT', 'consultation:message', {
+      message: { ...patientMsg, content: patientMsg.body },
+    });
+    broadcastConsultationEventToRole(appointmentId, 'DOCTOR', 'consultation:message', {
+      message: { ...doctorMsg, content: doctorMsg.body },
+    });
   } catch {
     // ignore socket errors
   }

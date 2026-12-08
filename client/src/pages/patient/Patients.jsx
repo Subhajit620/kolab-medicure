@@ -56,7 +56,7 @@ export default function Patients() {
             <label className="label">Full name *</label>
             <input className="input" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="label">Mobile</label>
               <input className="input" value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} />
@@ -66,7 +66,7 @@ export default function Patients() {
               <input className="input" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="label">Date of birth *</label>
               <input
@@ -87,7 +87,7 @@ export default function Patients() {
               </select>
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="label">State</label>
               <input className="input" value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} />
@@ -110,17 +110,17 @@ export default function Patients() {
             <button
               key={p.id}
               onClick={() => switchActivePatient(p.id)}
-              className={`w-full text-left px-3 py-2 rounded-lg border flex items-center justify-between ${
+              className={`w-full text-left px-3 py-2 rounded-lg border flex items-center justify-between gap-2 ${
                 account?.activePatientId === p.id ? 'border-brand-500 bg-brand-50' : 'border-slate-200 hover:bg-slate-50'
               }`}
             >
-              <span>
+              <span className="min-w-0 flex-1 truncate">
                 <span className="font-medium">{p.name}</span>
                 <span className="text-slate-400 text-sm ml-2">
                   {p.age} yrs &middot; {p.gender.charAt(0) + p.gender.slice(1).toLowerCase()}
                 </span>
               </span>
-              {account?.activePatientId === p.id && <span className="badge bg-brand-500 text-white">Active</span>}
+              {account?.activePatientId === p.id && <span className="badge bg-brand-500 text-white shrink-0">Active</span>}
             </button>
           ))}
         </div>

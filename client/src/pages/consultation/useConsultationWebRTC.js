@@ -1,17 +1,13 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { getSocket } from '../../api/socket';
+import { createConsultationSocket } from '../../api/socket';
 import { createAudioMeter, playMessagePing } from './audioUtils';
 
-const RTC_CONFIG = {
-  iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
-    { urls: 'stun:stun3.l.google.com:19302' },
-  ],
-};
+const CONNECTION_TIMEOUT_MS = 30_000;
 
-export function useConsultationWebRTC({ appointmentId, user, onConsultationEnded, onPrescriptionIssued }) {
+export function useConsultationWebRTC({
+  appointmentId, role, iceServers, onConsultationEnded, onPrescriptionIssued, onJoinError, onRoomJoined,
+  onSessionEnded, onConnectionTimeout, onVitalsChanged,
+}) {
   const [localStream, setLocalStream] = useState(null);
   const [remoteStream, setRemoteStream] = useState(null);
   const [screenStream, setScreenStream] = useState(null);
@@ -27,310 +23,280 @@ export function useConsultationWebRTC({ appointmentId, user, onConsultationEnded
   const [remoteVolume, setRemoteVolume] = useState(0);
 
   const [connectionStatus, setConnectionStatus] = useState('connecting'); // connecting | connected | disconnected | ended
+  const [mediaError, setMediaError] = useState('');
   const [inCallMessages, setInCallMessages] = useState([]);
 
   const pcRef = useRef(null);
   const targetSocketIdRef = useRef(null);
   const pendingCandidatesRef = useRef([]);
-  const makingOfferRef = useRef(false);
+  const audioSenderRef = useRef(null);
+  const videoSenderRef = useRef(null);
+  const sharingRequestRef = useRef(false);
+  const callActiveRef = useRef(false);
+  const localStateRef = useRef({});
   const localStreamRef = useRef(null);
   const screenStreamRef = useRef(null);
   const socketRef = useRef(null);
-
-  // Flush queued ICE candidates once remoteDescription is set
-  const flushPendingCandidates = async (pc) => {
-    if (!pc || !pc.remoteDescription) return;
-    const queue = pendingCandidatesRef.current.splice(0, pendingCandidatesRef.current.length);
-    for (const candidate of queue) {
-      try {
-        // eslint-disable-next-line no-await-in-loop
-        await pc.addIceCandidate(new RTCIceCandidate(candidate));
-      } catch {
-        // ignore stale candidate
-      }
-    }
+  const timeoutRef = useRef(null);
+  const callbacksRef = useRef({});
+  callbacksRef.current = {
+    onConsultationEnded,
+    onPrescriptionIssued,
+    onJoinError,
+    onRoomJoined,
+    onSessionEnded,
+    onConnectionTimeout,
+    onVitalsChanged,
   };
 
-  // Helper to create RTCPeerConnection
-  const createPeerConnection = useCallback(
-    (targetSocketId, isCaller) => {
-      if (pcRef.current && targetSocketIdRef.current === targetSocketId && pcRef.current.connectionState !== 'closed' && pcRef.current.connectionState !== 'failed') {
-        if (isCaller && pcRef.current.signalingState === 'stable') {
-          makingOfferRef.current = true;
-          pcRef.current
-            .createOffer()
-            .then((offer) => pcRef.current.setLocalDescription(offer))
-            .then(() => {
-              socketRef.current?.emit('consultation:signal', {
-                to: targetSocketId,
-                signal: { sdp: pcRef.current.localDescription },
-                appointmentId,
-              });
-            })
-            .catch(() => {})
-            .finally(() => {
-              makingOfferRef.current = false;
-            });
-        }
-        return pcRef.current;
-      }
+  const clearConnectionTimeout = useCallback(() => {
+    clearTimeout(timeoutRef.current);
+    timeoutRef.current = null;
+  }, []);
 
-      if (pcRef.current) {
-        try {
-          pcRef.current.close();
-        } catch {
-          // ignore
-        }
-      }
+  const resetPeer = useCallback(() => {
+    const pc = pcRef.current;
+    pcRef.current = null;
+    targetSocketIdRef.current = null;
+    audioSenderRef.current = null;
+    videoSenderRef.current = null;
+    pendingCandidatesRef.current = [];
+    pc?.close();
+    setRemotePeer(null);
+    setRemoteStream(null);
+    setRemoteState({ muted: false, videoOff: false, handRaised: false });
+  }, []);
 
-      pendingCandidatesRef.current = [];
-      targetSocketIdRef.current = targetSocketId;
+  const stopMedia = useCallback(() => {
+    callActiveRef.current = false;
+    clearConnectionTimeout();
+    socketRef.current?.disconnect();
+    socketRef.current?.off();
+    socketRef.current = null;
+    resetPeer();
+    for (const ref of [localStreamRef, screenStreamRef]) {
+      ref.current?.getTracks().forEach((track) => track.stop());
+      ref.current = null;
+    }
+    setLocalStream(null);
+    setScreenStream(null);
+    setIsScreenSharing(false);
+    setHandRaised(false);
+    setMediaError('');
+    setInCallMessages([]);
+  }, [clearConnectionTimeout, resetPeer]);
 
-      const pc = new RTCPeerConnection(RTC_CONFIG);
+  const endCall = useCallback(() => {
+    stopMedia();
+    setConnectionStatus('ended');
+  }, [stopMedia]);
+
+  const initCall = ({ stream, muted: initiallyMuted = false, videoOff: initiallyVideoOff = false }) => {
+    if (callActiveRef.current) return;
+    callActiveRef.current = true;
+    setConnectionStatus('connecting');
+    setMediaError('');
+    setHandRaised(false);
+    const localMedia = stream || new MediaStream();
+    localStreamRef.current = localMedia;
+    setLocalStream(localMedia);
+    const initialState = {
+      muted: initiallyMuted || !localMedia.getAudioTracks().length,
+      videoOff: initiallyVideoOff || !localMedia.getVideoTracks().length,
+      handRaised: false,
+    };
+    localStateRef.current = initialState;
+    setMuted(initialState.muted);
+    setVideoOff(initialState.videoOff);
+    localMedia.getAudioTracks().forEach((track) => { track.enabled = !initialState.muted; });
+    localMedia.getVideoTracks().forEach((track) => { track.enabled = !initialState.videoOff; });
+
+    const socket = createConsultationSocket();
+    socketRef.current = socket;
+    const emitState = () => socket.emit('consultation:state', { appointmentId, state: localStateRef.current });
+    const waitForConnection = () => {
+      if (timeoutRef.current !== null) return;
+      timeoutRef.current = setTimeout(() => {
+        if (socketRef.current !== socket) return;
+        endCall();
+        callbacksRef.current.onConnectionTimeout?.();
+      }, CONNECTION_TIMEOUT_MS);
+    };
+
+    function attachPeer(peer, caller) {
+      if (peer.role === role || pcRef.current) return;
+      const pc = new RTCPeerConnection({ iceServers });
       pcRef.current = pc;
+      targetSocketIdRef.current = peer.socketId;
+      setRemotePeer(peer);
+      setConnectionStatus('connecting');
+      waitForConnection();
 
-      // Add local tracks to peer connection
-      if (localStreamRef.current) {
-        localStreamRef.current.getTracks().forEach((track) => {
-          pc.addTrack(track, localStreamRef.current);
-        });
-      }
-
-      pc.ontrack = (event) => {
-        if (event.streams && event.streams[0]) {
-          setRemoteStream(event.streams[0]);
-        } else if (event.track) {
-          setRemoteStream((prev) => {
-            const ms = prev ? new MediaStream(prev.getTracks()) : new MediaStream();
-            ms.addTrack(event.track);
-            return ms;
-          });
-        }
+      const active = () => pcRef.current === pc && socket.connected;
+      const signal = (payload) => {
+        if (active()) socket.emit('consultation:signal', { appointmentId, to: peer.socketId, signal: payload });
       };
-
-      pc.onicecandidate = (event) => {
-        if (event.candidate && socketRef.current) {
-          socketRef.current.emit('consultation:signal', {
-            to: targetSocketIdRef.current || targetSocketId,
-            signal: { candidate: event.candidate },
-            appointmentId,
-          });
-        }
+      const fail = () => {
+        if (active()) setConnectionStatus('failed');
       };
-
-      pc.oniceconnectionstatechange = () => {
-        if (pc.iceConnectionState === 'failed' && isCaller) {
-          pc.createOffer({ iceRestart: true })
-            .then((offer) => pc.setLocalDescription(offer))
-            .then(() => {
-              socketRef.current?.emit('consultation:signal', {
-                to: targetSocketIdRef.current || targetSocketId,
-                signal: { sdp: pc.localDescription },
-                appointmentId,
-              });
-            })
-            .catch(() => {});
-        }
-      };
-
-      pc.onconnectionstatechange = () => {
-        if (pc.connectionState === 'connected') {
-          setConnectionStatus('connected');
-        } else if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
-          setConnectionStatus('disconnected');
-        }
-      };
-
-      if (isCaller) {
-        makingOfferRef.current = true;
-        pc.createOffer()
-          .then((offer) => pc.setLocalDescription(offer))
-          .then(() => {
-            socketRef.current?.emit('consultation:signal', {
-              to: targetSocketId,
-              signal: { sdp: pc.localDescription },
-              appointmentId,
-            });
-          })
-          .catch(() => {})
-          .finally(() => {
-            makingOfferRef.current = false;
-          });
-      }
-
-      return pc;
-    },
-    [appointmentId]
-  );
-
-  // Initialize media and socket connection
-  const initCall = useCallback(
-    async (initialMedia = {}) => {
-      let stream = initialMedia.stream;
-      if (!stream) {
+      const sendOffer = async (options) => {
         try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: true,
-            audio: true,
-          });
+          if (!active() || pc.signalingState !== 'stable') return false;
+          await pc.setLocalDescription(await pc.createOffer(options));
+          signal({ sdp: pc.localDescription });
+          return true;
         } catch {
-          // Camera/mic not accessible or denied
-          stream = null;
+          fail();
+          return false;
         }
-      }
-
-      if (stream) {
-        if (initialMedia.muted) {
-          stream.getAudioTracks().forEach((t) => { t.enabled = false; });
-          setMuted(true);
-        }
-        if (initialMedia.videoOff) {
-          stream.getVideoTracks().forEach((t) => { t.enabled = false; });
-          setVideoOff(true);
-        }
-        localStreamRef.current = stream;
-        setLocalStream(stream);
-      }
-
-      const socket = getSocket();
-      socketRef.current = socket;
-
-      // Remove any duplicate listeners before re-attaching
-      socket.off('connect');
-      socket.off('consultation:room_peers');
-      socket.off('consultation:peer_joined');
-      socket.off('consultation:signal');
-      socket.off('consultation:peer_state');
-      socket.off('consultation:message');
-      socket.off('consultation:prescription');
-      socket.off('consultation:ended');
-      socket.off('consultation:peer_left');
-
-      const emitJoin = () => {
-        socket.emit('consultation:join', {
-          appointmentId,
-          role: user.role,
-          name: user.name,
-        });
       };
 
-      // Handle room peers (we just joined and found existing peers in room)
-      socket.on('consultation:room_peers', ({ peers }) => {
-        if (peers && peers.length > 0) {
-          // Prefer opposite role (DOCTOR <-> PATIENT) so we never pair with our own duplicate tab
-          const oppositePeer = peers.find((p) => p.role && p.role !== user.role);
-          const peer = oppositePeer || peers[0];
-          setRemotePeer(peer);
-          // Initiate WebRTC offer as caller
-          createPeerConnection(peer.socketId, true);
-        }
-      });
+      if (caller) {
+        const audioTrack = localStreamRef.current?.getAudioTracks()[0];
+        const videoTrack = screenStreamRef.current?.getVideoTracks()[0] || localStreamRef.current?.getVideoTracks()[0];
+        audioSenderRef.current = pc.addTransceiver(audioTrack || 'audio', { direction: 'sendrecv' }).sender;
+        videoSenderRef.current = pc.addTransceiver(videoTrack || 'video', { direction: 'sendrecv' }).sender;
+      }
 
-      // Handle peer joined (another peer joined after us)
-      socket.on('consultation:peer_joined', (peer) => {
-        if (!peer) return;
-        // If we already have an active connection to the opposite role, ignore same-role duplicate tabs
-        if (peer.role && peer.role === user.role && remotePeer && remotePeer.role !== user.role) {
+      const incoming = new MediaStream();
+      pc.ontrack = ({ track }) => {
+        if (!active()) return;
+        incoming.addTrack(track);
+        setRemoteStream(new MediaStream(incoming.getTracks()));
+      };
+      pc.onicecandidate = ({ candidate }) => {
+        if (candidate) signal({ candidate });
+      };
+      let restarted = false;
+      pc.onconnectionstatechange = () => {
+        if (!active()) return;
+        const state = pc.connectionState;
+        if (state === 'connected') {
+          restarted = false;
+          clearConnectionTimeout();
+        } else {
+          waitForConnection();
+        }
+        if (state === 'failed' && caller && !restarted && pc.signalingState === 'stable') {
+          restarted = true;
+          setConnectionStatus('connecting');
+          void sendOffer({ iceRestart: true });
           return;
         }
-        setRemotePeer(peer);
-        createPeerConnection(peer.socketId, false);
-      });
+        setConnectionStatus(state === 'new' ? 'connecting' : state);
+      };
+      emitState();
+      if (caller) void sendOffer();
+    }
 
-      // Handle WebRTC signal (SDP Offer/Answer + queued ICE Candidates + Polite Glare handling)
-      socket.on('consultation:signal', async ({ from, signal, senderInfo }) => {
-        if (!signal) return;
-        if (senderInfo && !remotePeer) {
-          setRemotePeer(senderInfo);
-        }
-
-        let pc = pcRef.current;
-        if (!pc || (targetSocketIdRef.current && targetSocketIdRef.current !== from && signal.sdp?.type === 'offer')) {
-          pc = createPeerConnection(from, false);
-        }
-
-        try {
-          if (signal.sdp) {
-            const description = new RTCSessionDescription(signal.sdp);
-            const isPolite = user.role !== 'DOCTOR'; // Patient is polite peer on simultaneous offer glare
-            const offerCollision =
-              description.type === 'offer' && (makingOfferRef.current || pc.signalingState !== 'stable');
-
-            if (offerCollision) {
-              if (!isPolite) {
-                return; // Doctor ignores colliding offer; Patient will accept Doctor's offer
-              }
-              await pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
-            }
-
-            await pc.setRemoteDescription(description);
-            await flushPendingCandidates(pc);
-
-            if (description.type === 'offer') {
-              const answer = await pc.createAnswer();
-              await pc.setLocalDescription(answer);
-              socket.emit('consultation:signal', {
-                to: from,
-                signal: { sdp: pc.localDescription },
-                appointmentId,
-              });
-            }
-          } else if (signal.candidate) {
-            if (pc.remoteDescription && pc.remoteDescription.type) {
-              await pc.addIceCandidate(new RTCIceCandidate(signal.candidate)).catch(() => {});
-            } else {
-              // Queue ICE candidate until remoteDescription is set!
-              pendingCandidatesRef.current.push(signal.candidate);
+    // Process descriptions and candidates in order for the current peer.
+    let signaling = Promise.resolve();
+    socket.on('consultation:signal', ({ from, signal }) => {
+      const pc = pcRef.current;
+      if (!pc || from !== targetSocketIdRef.current || !signal) return;
+      signaling = signaling.then(async () => {
+        if (pc !== pcRef.current) return;
+        if (signal.sdp) {
+          await pc.setRemoteDescription(signal.sdp);
+          if (pc !== pcRef.current) return;
+          for (const candidate of pendingCandidatesRef.current.splice(0)) {
+            try {
+              await pc.addIceCandidate(candidate);
+            } catch {
+              // Ignore stale or unresolvable ICE candidates so answer generation continues.
             }
           }
-        } catch {
-          // ignore transient signaling error
+          if (signal.sdp.type === 'offer') {
+            for (const transceiver of pc.getTransceivers()) {
+              const kind = transceiver.receiver.track.kind;
+              const share = kind === 'video' ? screenStreamRef.current?.getVideoTracks()[0] : null;
+              const track = share || localStreamRef.current?.getTracks().find((item) => item.kind === kind);
+              transceiver.direction = 'sendrecv';
+              if (kind === 'audio') audioSenderRef.current = transceiver.sender;
+              if (kind === 'video') videoSenderRef.current = transceiver.sender;
+              await transceiver.sender.replaceTrack(track || null);
+            }
+            await pc.setLocalDescription(await pc.createAnswer());
+            if (pc === pcRef.current && socket.connected) {
+              socket.emit('consultation:signal', {
+                appointmentId, to: from, signal: { sdp: pc.localDescription },
+              });
+            }
+          }
+        } else if (signal.candidate) {
+          if (pc.remoteDescription) {
+            try {
+              await pc.addIceCandidate(signal.candidate);
+            } catch {
+              // Ignore individual ICE candidate failures (e.g., stale ufrag during ICE restart).
+            }
+          } else {
+            pendingCandidatesRef.current.push(signal.candidate);
+          }
         }
+      }).catch(() => {
+        if (pc === pcRef.current) setConnectionStatus('failed');
       });
+    });
 
-      // Handle remote state updates
-      socket.on('consultation:peer_state', ({ state }) => {
-        setRemoteState((prev) => ({ ...prev, ...state }));
-      });
-
-      // Handle in-call chat broadcast
-      socket.on('consultation:message', ({ message }) => {
-        playMessagePing();
-        setInCallMessages((prev) => [...prev, message]);
-      });
-
-      // Handle real-time prescription issued
-      socket.on('consultation:prescription', ({ prescription }) => {
-        onPrescriptionIssued?.(prescription);
-      });
-
-      // Handle consultation ended
-      socket.on('consultation:ended', () => {
-        setConnectionStatus('ended');
-        onConsultationEnded?.();
-      });
-
-      // Handle peer left
-      socket.on('consultation:peer_left', ({ socketId }) => {
-        if (!targetSocketIdRef.current || targetSocketIdRef.current === socketId) {
-          setRemotePeer(null);
-          setRemoteStream(null);
-          targetSocketIdRef.current = null;
-        }
-      });
-
-      // Emit join immediately and also re-emit on socket reconnect
-      socket.on('connect', emitJoin);
-      if (socket.connected) {
-        emitJoin();
-      } else {
-        socket.connect();
+    socket.on('connect', () => {
+      setConnectionStatus('waiting');
+      socket.emit('consultation:join', { appointmentId });
+    });
+    const sessionEnded = () => {
+      endCall();
+      callbacksRef.current.onJoinError?.('You have been signed out. Sign in again to join the consultation.');
+      callbacksRef.current.onSessionEnded?.();
+    };
+    socket.on('session:revoked', sessionEnded);
+    socket.on('disconnect', (reason) => {
+      if (!callActiveRef.current) return;
+      if (reason === 'io server disconnect') {
+        sessionEnded();
+        return;
       }
-
-      setConnectionStatus('connected');
-    },
-    [appointmentId, user, remotePeer, createPeerConnection, onConsultationEnded, onPrescriptionIssued]
-  );
+      resetPeer();
+      setConnectionStatus('connecting');
+      waitForConnection();
+    });
+    socket.on('connect_error', () => {
+      if (callActiveRef.current) setConnectionStatus('disconnected');
+    });
+    socket.on('consultation:join_error', ({ message }) => {
+      endCall();
+      callbacksRef.current.onJoinError?.(message);
+    });
+    socket.on('consultation:room_peers', ({ peers }) => {
+      clearConnectionTimeout();
+      callbacksRef.current.onRoomJoined?.();
+      const peer = peers.find((participant) => participant.role !== role);
+      if (peer) attachPeer(peer, true);
+    });
+    socket.on('consultation:peer_joined', (peer) => attachPeer(peer, false));
+    socket.on('consultation:peer_left', ({ socketId }) => {
+      if (targetSocketIdRef.current !== socketId) return;
+      resetPeer();
+      setConnectionStatus('waiting');
+      clearConnectionTimeout();
+    });
+    socket.on('consultation:peer_state', ({ from, state }) => {
+      if (from === targetSocketIdRef.current) setRemoteState((prev) => ({ ...prev, ...state }));
+    });
+    socket.on('consultation:message', ({ message }) => {
+      if (!message) return;
+      playMessagePing();
+      sendInCallMessage(message);
+    });
+    socket.on('consultation:prescription', ({ prescription }) => callbacksRef.current.onPrescriptionIssued?.(prescription));
+    socket.on('consultation:vitals_update', () => callbacksRef.current.onVitalsChanged?.());
+    socket.on('consultation:ended', ({ completed, message }) => {
+      endCall();
+      if (completed) callbacksRef.current.onConsultationEnded?.();
+      else callbacksRef.current.onJoinError?.(message);
+    });
+    waitForConnection();
+    socket.connect();
+  };
 
   // Local Voice Volume Meter
   useEffect(() => {
@@ -352,83 +318,122 @@ export function useConsultationWebRTC({ appointmentId, user, onConsultationEnded
     return () => cleanup();
   }, [remoteStream, remoteState.muted]);
 
-  // Controls
-  const toggleMute = () => {
-    const next = !muted;
-    setMuted(next);
-    localStreamRef.current?.getAudioTracks().forEach((t) => {
-      t.enabled = !next;
-    });
-    socketRef.current?.emit('consultation:state', {
-      appointmentId,
-      state: { muted: next },
-    });
-  };
+  const publishState = useCallback((state) => {
+    localStateRef.current = { ...localStateRef.current, ...state };
+    socketRef.current?.emit('consultation:state', { appointmentId, state });
+  }, [appointmentId]);
 
-  const toggleVideo = () => {
-    const next = !videoOff;
-    setVideoOff(next);
-    localStreamRef.current?.getVideoTracks().forEach((t) => {
-      t.enabled = !next;
-    });
-    socketRef.current?.emit('consultation:state', {
-      appointmentId,
-      state: { videoOff: next },
-    });
-  };
-
-  const toggleHandRaise = () => {
-    const next = !handRaised;
-    setHandRaised(next);
-    socketRef.current?.emit('consultation:state', {
-      appointmentId,
-      state: { handRaised: next },
-    });
-  };
-
-  const startScreenShare = async () => {
-    try {
-      const displayStream = await navigator.mediaDevices.getDisplayMedia({
-        video: { cursor: 'always' },
-        audio: false,
-      });
-
-      screenStreamRef.current = displayStream;
-      setScreenStream(displayStream);
-      setIsScreenSharing(true);
-
-      const screenTrack = displayStream.getVideoTracks()[0];
-      if (pcRef.current) {
-        const senders = pcRef.current.getSenders();
-        const videoSender = senders.find((s) => s.track && s.track.kind === 'video');
-        if (videoSender) {
-          videoSender.replaceTrack(screenTrack);
+  const toggleMute = useCallback(async () => {
+    if (!callActiveRef.current) return;
+    let track = localStreamRef.current?.getAudioTracks()[0];
+    if (!track) {
+      try {
+        const audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        [track] = audioStream.getAudioTracks();
+        if (!track || !callActiveRef.current) {
+          audioStream.getTracks().forEach((t) => t.stop());
+          return;
         }
+        const updated = new MediaStream([...(localStreamRef.current?.getTracks() || []), track]);
+        localStreamRef.current = updated;
+        setLocalStream(updated);
+        await audioSenderRef.current?.replaceTrack(track);
+        setMuted(false);
+        setMediaError('');
+        publishState({ muted: false });
+      } catch {
+        setMediaError('Microphone permission is blocked. Allow microphone access in browser settings.');
       }
-
-      screenTrack.onended = () => {
-        stopScreenShare();
-      };
-    } catch {
-      // User cancelled screen share picker
+      return;
     }
-  };
+    track.enabled = !track.enabled;
+    setMuted(!track.enabled);
+    publishState({ muted: !track.enabled });
+  }, [publishState]);
 
-  const stopScreenShare = () => {
-    screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+  const toggleVideo = useCallback(async () => {
+    if (!callActiveRef.current) return;
+    let track = localStreamRef.current?.getVideoTracks()[0];
+    if (!track) {
+      try {
+        const videoStream = await navigator.mediaDevices.getUserMedia({ video: true });
+        [track] = videoStream.getVideoTracks();
+        if (!track || !callActiveRef.current) {
+          videoStream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        const updated = new MediaStream([...(localStreamRef.current?.getTracks() || []), track]);
+        localStreamRef.current = updated;
+        setLocalStream(updated);
+        if (!screenStreamRef.current) {
+          await videoSenderRef.current?.replaceTrack(track);
+          publishState({ videoOff: false });
+        }
+        setVideoOff(false);
+        setMediaError('');
+      } catch {
+        setMediaError('Camera permission is blocked. Allow camera access in browser settings.');
+      }
+      return;
+    }
+    track.enabled = !track.enabled;
+    setVideoOff(!track.enabled);
+    if (!screenStreamRef.current) publishState({ videoOff: !track.enabled });
+  }, [publishState]);
+
+  const toggleHandRaise = useCallback(() => {
+    if (!callActiveRef.current) return;
+    const next = !localStateRef.current.handRaised;
+    setHandRaised(next);
+    publishState({ handRaised: next });
+  }, [publishState]);
+
+  const stopScreenShare = useCallback(async () => {
+    const display = screenStreamRef.current;
+    if (!display) return;
+    screenStreamRef.current = null;
+    display.getTracks().forEach((track) => track.stop());
     setScreenStream(null);
     setIsScreenSharing(false);
-
-    // Revert track to local camera
-    if (pcRef.current && localStreamRef.current) {
-      const cameraTrack = localStreamRef.current.getVideoTracks()[0];
-      const senders = pcRef.current.getSenders();
-      const videoSender = senders.find((s) => s.track && s.track.kind === 'video');
-      if (videoSender && cameraTrack) {
-        videoSender.replaceTrack(cameraTrack);
-      }
+    const camera = localStreamRef.current?.getVideoTracks()[0];
+    publishState({ videoOff: !camera?.enabled });
+    try {
+      await videoSenderRef.current?.replaceTrack(camera || null);
+    } catch {
+      setMediaError('Could not restore your camera. Rejoin to restore video.');
     }
-  };
+  }, [publishState]);
+
+  const startScreenShare = useCallback(async () => {
+    if (!callActiveRef.current || sharingRequestRef.current || screenStreamRef.current) return;
+    sharingRequestRef.current = true;
+    setMediaError('');
+    const socket = socketRef.current;
+    let display;
+    try {
+      display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      if (socket !== socketRef.current) return;
+      const [track] = display.getVideoTracks();
+      await videoSenderRef.current?.replaceTrack(track);
+      if (socket !== socketRef.current || track.readyState === 'ended') {
+        const camera = localStreamRef.current?.getVideoTracks()[0] || null;
+        await videoSenderRef.current?.replaceTrack(camera).catch(() => {});
+        return;
+      }
+      screenStreamRef.current = display;
+      track.onended = stopScreenShare;
+      setScreenStream(display);
+      setIsScreenSharing(true);
+      publishState({ videoOff: false });
+    } catch (error) {
+      if (socket === socketRef.current && error.name !== 'NotAllowedError') {
+        setMediaError('Could not share your screen.');
+      }
+    } finally {
+      sharingRequestRef.current = false;
+      if (display !== screenStreamRef.current) display?.getTracks().forEach((track) => track.stop());
+    }
+  }, [publishState, stopScreenShare]);
 
   const captureSnapshot = (videoElement) => {
     if (!videoElement) return null;
@@ -444,33 +449,15 @@ export function useConsultationWebRTC({ appointmentId, user, onConsultationEnded
     }
   };
 
-  // Broadcast in-call message
   const sendInCallMessage = (msg) => {
-    setInCallMessages((prev) => [...prev, msg]);
-    socketRef.current?.emit('consultation:message', {
-      appointmentId,
-      message: msg,
+    if (!msg) return;
+    setInCallMessages((prev) => {
+      if (msg.id && prev.some((m) => m.id === msg.id)) return prev;
+      return [...prev, msg].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
     });
   };
 
-  // Cleanup on unmount
-  useEffect(() => {
-    return () => {
-      localStreamRef.current?.getTracks().forEach((t) => t.stop());
-      screenStreamRef.current?.getTracks().forEach((t) => t.stop());
-      if (pcRef.current) pcRef.current.close();
-      if (socketRef.current) {
-        socketRef.current.emit('consultation:leave', { appointmentId });
-        socketRef.current.off('consultation:room_peers');
-        socketRef.current.off('consultation:peer_joined');
-        socketRef.current.off('consultation:signal');
-        socketRef.current.off('consultation:peer_state');
-        socketRef.current.off('consultation:message');
-        socketRef.current.off('consultation:ended');
-        socketRef.current.off('consultation:peer_left');
-      }
-    };
-  }, [appointmentId]);
+  useEffect(() => stopMedia, [appointmentId, stopMedia]);
 
   return {
     localStream,
@@ -487,6 +474,8 @@ export function useConsultationWebRTC({ appointmentId, user, onConsultationEnded
     connectionStatus,
     inCallMessages,
     initCall,
+    endCall,
+    mediaError,
     toggleMute,
     toggleVideo,
     toggleHandRaise,

@@ -20,16 +20,24 @@ export default function DoctorProfile() {
   const [busy, setBusy] = useState(false);
   const toast = useToast();
 
+  const [loadError, setLoadError] = useState('');
+
   useEffect(() => {
-    Promise.all([api.get('/doctor/me'), api.get('/specialities')]).then(([meRes, specRes]) => {
-      setForm({ ...meRes.data.doctor, dob: meRes.data.doctor.dob ? meRes.data.doctor.dob.slice(0, 10) : '' });
-      setSpecialities(specRes.data.specialities);
-    });
+    Promise.all([api.get('/doctor/me'), api.get('/specialities')])
+      .then(([meRes, specRes]) => {
+        setForm({ ...meRes.data.doctor, dob: meRes.data.doctor.dob ? meRes.data.doctor.dob.slice(0, 10) : '' });
+        setSpecialities(specRes.data.specialities || []);
+      })
+      .catch((err) => setLoadError(apiErrorMessage(err)));
   }, []);
 
   const set = (field) => (e) => setForm({ ...form, [field]: e.target.value });
 
   const save = async () => {
+    if (form.fee === '' || form.fee === null || Number(form.fee) < 0) {
+      toast.error('Please enter a valid video consultation fee.');
+      return;
+    }
     setBusy(true);
     try {
       const payload = {
@@ -38,15 +46,15 @@ export default function DoctorProfile() {
         middleName: form.middleName,
         lastName: form.lastName,
         email: form.email,
-        sex: form.sex,
-        dob: form.dob || undefined,
+        sex: form.sex || null,
+        dob: form.dob || null,
         address: form.address,
         clinicLocation: form.clinicLocation,
         specialityId: form.specialityId,
         registrationNo: form.registrationNo,
-        experienceYrs: form.experienceYrs,
-        fee: form.fee,
-        clinicFee: form.clinicFee,
+        experienceYrs: form.experienceYrs === '' || form.experienceYrs === null ? 0 : Number(form.experienceYrs),
+        fee: Number(form.fee),
+        clinicFee: form.clinicFee === '' || form.clinicFee === null ? 0 : Number(form.clinicFee),
         languages: typeof form.languages === 'string' ? form.languages.split(',').map((s) => s.trim()).filter(Boolean) : form.languages,
         photoUrl: form.photoUrl,
         bio: form.bio,
@@ -61,6 +69,7 @@ export default function DoctorProfile() {
     }
   };
 
+  if (loadError) return <p className="text-sm text-red-600">{loadError}</p>;
   if (!form) return <p className="text-sm text-slate-400">Loading...</p>;
 
   return (
@@ -70,7 +79,7 @@ export default function DoctorProfile() {
 
       <Reveal className="card space-y-4">
         <h2 className="font-semibold">Personal details</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div>
             <label className="label">Title</label>
             <input className="input" value={form.title || ''} onChange={set('title')} placeholder="Dr." />
@@ -88,7 +97,7 @@ export default function DoctorProfile() {
             <input className="input" value={form.lastName || ''} onChange={set('lastName')} />
           </div>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
           <div>
             <label className="label">Email</label>
             <input className="input" type="email" value={form.email || ''} onChange={set('email')} />
@@ -109,7 +118,7 @@ export default function DoctorProfile() {
           <label className="label">Address</label>
           <input className="input" value={form.address || ''} onChange={set('address')} />
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 items-end gap-3">
           <LockedField label="Mobile Number" value={form.mobile} />
           <LockedField label="City" value={form.city} />
           <LockedField label="State" value={form.state} />
@@ -122,7 +131,7 @@ export default function DoctorProfile() {
           <label className="label">Full Clinic Location</label>
           <input className="input" value={form.clinicLocation || ''} onChange={set('clinicLocation')} />
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
           <div>
             <label className="label">Specialty</label>
             <select className="input" value={form.specialityId || ''} onChange={set('specialityId')}>

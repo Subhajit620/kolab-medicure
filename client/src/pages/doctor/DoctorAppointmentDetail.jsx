@@ -26,15 +26,15 @@ function isMedicineFilled(m) {
 function PrescriptionPreview({ doctor, patient, appt, medicines, notes }) {
   const filled = medicines.filter(isMedicineFilled);
   return (
-    <div id="prescription-print-area" className="bg-white text-slate-900 p-6 rounded-xl border border-slate-200 space-y-5 text-sm">
-      <div className="flex items-start justify-between border-b border-slate-200 pb-3">
+    <div id="prescription-print-area" className="bg-white text-slate-900 p-4 sm:p-6 rounded-xl border border-slate-200 space-y-5 text-sm">
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 border-b border-slate-200 pb-3">
         <div>
           <div className="font-display font-bold text-lg">{doctor?.name || 'Doctor'}</div>
           <div className="text-slate-500">{doctor?.speciality}</div>
           {doctor?.registrationNo && <div className="text-slate-400 text-xs">Reg. No. {doctor.registrationNo}</div>}
         </div>
-        <div className="text-right text-slate-500">
-          <div className="font-semibold text-slate-700">TuskMed Teleconsult</div>
+        <div className="text-left sm:text-right text-slate-500">
+          <div className="font-semibold text-slate-700">MediCore Solutions</div>
           <div>{new Date(appt.slot.start).toLocaleDateString()}</div>
         </div>
       </div>
@@ -50,28 +50,30 @@ function PrescriptionPreview({ doctor, patient, appt, medicines, notes }) {
         {filled.length === 0 ? (
           <p className="text-slate-400 italic">No medicines added yet.</p>
         ) : (
-          <table className="w-full">
-            <thead className="text-left text-slate-400 text-xs">
-              <tr>
-                <th className="py-1 pr-2 font-medium">Medicine</th>
-                <th className="py-1 pr-2 font-medium">Dosage</th>
-                <th className="py-1 pr-2 font-medium">Frequency</th>
-                <th className="py-1 pr-2 font-medium">Duration</th>
-                <th className="py-1 font-medium">Instructions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filled.map((m, i) => (
-                <tr key={i}>
-                  <td className="py-1.5 pr-2 font-medium">{m.name || '—'}</td>
-                  <td className="py-1.5 pr-2">{m.dosage || '—'}</td>
-                  <td className="py-1.5 pr-2">{m.frequency || '—'}</td>
-                  <td className="py-1.5 pr-2">{m.duration || '—'}</td>
-                  <td className="py-1.5">{m.instructions || '—'}</td>
+          <div className="overflow-x-auto -mx-2 px-2">
+            <table className="w-full min-w-[440px]">
+              <thead className="text-left text-slate-400 text-xs">
+                <tr>
+                  <th className="py-1 pr-2 font-medium whitespace-nowrap">Medicine</th>
+                  <th className="py-1 pr-2 font-medium whitespace-nowrap">Dosage</th>
+                  <th className="py-1 pr-2 font-medium whitespace-nowrap">Frequency</th>
+                  <th className="py-1 pr-2 font-medium whitespace-nowrap">Duration</th>
+                  <th className="py-1 font-medium whitespace-nowrap">Instructions</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filled.map((m, i) => (
+                  <tr key={i}>
+                    <td className="py-1.5 pr-2 font-medium">{m.name || '—'}</td>
+                    <td className="py-1.5 pr-2">{m.dosage || '—'}</td>
+                    <td className="py-1.5 pr-2">{m.frequency || '—'}</td>
+                    <td className="py-1.5 pr-2">{m.duration || '—'}</td>
+                    <td className="py-1.5">{m.instructions || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
 
@@ -175,7 +177,7 @@ export default function DoctorAppointmentDetail() {
             return <span key={idx}>{part}</span>;
           })}
         </div>
-        {hasConsultationLink && appt && (
+        {hasConsultationLink && appt && appt.mode === 'VIDEO' && appt.status === 'CONFIRMED' && (
           <div className="pt-1">
             <Link
               to={`/consultation/${appt.id}`}
@@ -193,33 +195,53 @@ export default function DoctorAppointmentDetail() {
     );
   };
 
-  const load = () =>
-    api.get('/doctor/appointments', { params: {} }).then((res) => {
-      const found = res.data.appointments.find((a) => a.id === id);
-      setAppt(found || null);
-      setReportContent(found?.report?.content || '');
-      if (found?.prescription?.medicines?.length) {
-        setMedicines(found.prescription.medicines.map((m) => ({ ...EMPTY_MEDICINE, ...m })));
+  const [loadError, setLoadError] = useState('');
+
+  const load = (options = {}) =>
+    api.get(`/appointments/${id}`).then((res) => {
+      const found = res.data.appointment || null;
+      setAppt(found);
+      if (!options.preserveReport) {
+        setReportContent(found?.report?.content || '');
       }
-      setNotes(found?.prescription?.notes || '');
+      if (!options.preserveRx) {
+        if (found?.prescription?.medicines?.length) {
+          setMedicines(found.prescription.medicines.map((m) => ({ ...EMPTY_MEDICINE, ...m })));
+        } else {
+          setMedicines([{ ...EMPTY_MEDICINE }]);
+        }
+        setNotes(found?.prescription?.notes || '');
+      }
       return found;
     });
 
   useEffect(() => {
-    load().then((found) => {
-      if (!found) return;
-      loadMessages(found.id);
-      api.get('/doctor/summary').then((res) => setDoctorProfile(res.data.profile));
-      api.get(`/doctor/patients/${found.patient.id}`).then((res) => {
-        setPatient(res.data.patient);
-        const prior = res.data.prescriptions
-          .filter((p) => p.appointmentId !== id)
-          .sort((a, b) => new Date(b.date) - new Date(a.date))[0];
-        setLastPrescription(prior || null);
-      }).catch(() => {});
-    });
-    const poll = setInterval(() => loadMessages(id), 8000);
-    return () => clearInterval(poll);
+    let active = true;
+    let poll;
+    setLoadError('');
+    setAppt(null);
+    load()
+      .then((found) => {
+        if (!active || !found) return;
+        loadMessages(found.id);
+        poll = setInterval(() => loadMessages(found.id), 8000);
+        api.get('/doctor/summary').then((res) => { if (active) setDoctorProfile(res.data.profile); }).catch(() => {});
+        api.get(`/doctor/patients/${found.patient.id}`).then((res) => {
+          if (!active) return;
+          setPatient(res.data.patient);
+          const prior = (res.data.prescriptions || [])
+            .filter((p) => p.appointmentId !== id)
+            .sort((a, b) => new Date(b.date) - new Date(a.date))[0];
+          setLastPrescription(prior || null);
+        }).catch(() => {});
+      })
+      .catch((err) => {
+        if (active) setLoadError(apiErrorMessage(err));
+      });
+    return () => {
+      active = false;
+      if (poll) clearInterval(poll);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
@@ -256,7 +278,7 @@ export default function DoctorAppointmentDetail() {
     try {
       await api.post(`/doctor/appointments/${id}/report`, { content: reportContent });
       toast.success('Report saved.');
-      await load();
+      await load({ preserveRx: true });
     } catch (err) {
       toast.error(apiErrorMessage(err));
     } finally {
@@ -280,7 +302,7 @@ export default function DoctorAppointmentDetail() {
         notes,
       });
       toast.success('Prescription sent to the patient.');
-      await load();
+      await load({ preserveReport: true });
     } catch (err) {
       toast.error(apiErrorMessage(err));
     } finally {
@@ -348,6 +370,7 @@ export default function DoctorAppointmentDetail() {
     }
   };
 
+  if (loadError) return <p className="text-sm text-red-600">{loadError}</p>;
   if (!appt) return <p className="text-slate-400">Loading...</p>;
 
   return (
@@ -367,7 +390,7 @@ export default function DoctorAppointmentDetail() {
           <span className={`badge ${
             appt.status === 'CONFIRMED'
               ? 'bg-emerald-50 text-emerald-700'
-              : appt.status === 'PENDING'
+              : appt.status === 'PENDING' || appt.status === 'PENDING_PAYMENT'
               ? 'bg-amber-50 text-amber-700'
               : appt.status === 'COMPLETED'
               ? 'bg-slate-100 text-slate-600'
@@ -378,28 +401,20 @@ export default function DoctorAppointmentDetail() {
         </div>
         {appt.symptoms && <p className="text-sm mt-2"><span className="font-medium">Symptoms:</span> {appt.symptoms}</p>}
 
-        {appt.status === 'PENDING' && (
+        {(appt.status === 'PENDING' || appt.status === 'PENDING_PAYMENT') && (
           <div className="mt-4 p-3 bg-amber-50/70 border border-amber-200 rounded-lg flex items-center justify-between flex-wrap gap-3">
             <div>
-              <div className="text-sm font-semibold text-amber-900">Incoming Booking Request</div>
-              <div className="text-xs text-amber-700">Accept to generate a secure video consultation room and notify the patient.</div>
+              <div className="text-sm font-semibold text-amber-900">Awaiting Patient Payment</div>
+              <div className="text-xs text-amber-700">This booking confirms automatically once payment completes. You may reject it to release the slot.</div>
             </div>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleAccept}
-                disabled={actionBusy}
-                className="btn-primary !px-4 !py-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 border-emerald-600"
-              >
-                {actionBusy ? 'Processing...' : 'Accept Appointment'}
-              </button>
               <button
                 type="button"
                 onClick={handleReject}
                 disabled={actionBusy}
                 className="btn-secondary !px-4 !py-1.5 text-xs text-red-600 hover:bg-red-50 border-red-200"
               >
-                Reject
+                {actionBusy ? 'Processing...' : 'Reject'}
               </button>
             </div>
           </div>
@@ -418,8 +433,43 @@ export default function DoctorAppointmentDetail() {
       </div>
 
       <div className="card space-y-3 print:hidden">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <div>
+            <h2 className="font-semibold">Patient reports shared for this visit</h2>
+            <p className="text-xs text-slate-500">
+              Only reports explicitly shared by the patient for this consultation appear here.
+            </p>
+          </div>
+          <span className="badge bg-slate-100 text-slate-600 tabular-nums">
+            {appt.documents?.length || 0}
+          </span>
+        </div>
+        {appt.documents?.length ? (
+          <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200/80">
+            {appt.documents.map((doc) => (
+              <li key={doc.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm">
+                <a
+                  href={doc.fileUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="truncate font-medium text-brand-700 hover:underline"
+                >
+                  {doc.fileName}
+                </a>
+                <span className="shrink-0 text-xs text-slate-400 tabular-nums">
+                  {doc.uploadedAt ? new Date(doc.uploadedAt).toLocaleDateString() : ''}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-xs text-slate-500">No reports have been shared for this visit yet.</p>
+        )}
+      </div>
+
+      <div className="card space-y-3 print:hidden">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="min-w-0">
             <h2 className="font-semibold">Message Box &amp; Consultation Notifications</h2>
             <p className="text-xs text-slate-500">
               Booking confirmation links, appointment reminders, and direct messages with {appt.patient.name}
@@ -428,7 +478,7 @@ export default function DoctorAppointmentDetail() {
           {appt.status === 'CONFIRMED' && appt.mode === 'VIDEO' && (
             <Link
               to={`/consultation/${appt.id}`}
-              className="text-xs font-bold bg-emerald-600 text-white px-3 py-1.5 rounded-lg hover:bg-emerald-700 transition shrink-0"
+              className="text-xs font-bold bg-emerald-600 text-white px-3 py-1.5 rounded-lg hover:bg-emerald-700 transition shrink-0 self-start sm:self-center"
             >
               🎥 Join Video Room
             </Link>
@@ -447,7 +497,7 @@ export default function DoctorAppointmentDetail() {
               return (
                 <div key={m.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
                   <div
-                    className={`max-w-[85%] rounded-xl px-3.5 py-2.5 text-xs shadow-sm ${
+                    className={`max-w-[85%] rounded-xl px-3.5 py-2.5 text-xs shadow-sm break-words ${
                       isMe
                         ? 'bg-brand-600 text-white rounded-br-none'
                         : isSystem
@@ -457,7 +507,7 @@ export default function DoctorAppointmentDetail() {
                   >
                     {!isMe && (
                       <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 mb-1">
-                        {isSystem ? '🔔 TuskMed System Notification (Doctor)' : appt.patient.name}
+                        {isSystem ? '🔔 MediCore System Notification (Doctor)' : appt.patient.name}
                       </div>
                     )}
                     {renderMessageContent(m.content, isMe)}
@@ -474,13 +524,13 @@ export default function DoctorAppointmentDetail() {
         <form onSubmit={sendMessage} className="flex gap-2">
           <input
             type="text"
-            className="input flex-1 text-sm"
+            className="input min-w-0 flex-1 text-sm"
             placeholder={`Send a message to ${appt.patient.name}...`}
             value={msgText}
             onChange={(e) => setMsgText(e.target.value)}
             disabled={sendingMsg}
           />
-          <button type="submit" className="btn-primary !px-4 text-sm" disabled={sendingMsg || !msgText.trim()}>
+          <button type="submit" className="btn-primary !px-4 text-sm shrink-0" disabled={sendingMsg || !msgText.trim()}>
             {sendingMsg ? 'Sending...' : 'Send'}
           </button>
         </form>
@@ -583,7 +633,7 @@ export default function DoctorAppointmentDetail() {
         </div>
       )}
 
-      {appt.status !== 'COMPLETED' && (
+      {appt.status === 'CONFIRMED' && (
         <button className="btn-primary w-full print:hidden" disabled={completing} onClick={completeAppointment}>
           {completing ? 'Marking completed...' : 'Mark appointment as completed'}
         </button>

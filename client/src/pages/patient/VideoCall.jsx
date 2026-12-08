@@ -87,7 +87,7 @@ export default function VideoCall() {
 
   return (
     <div className="max-w-3xl mx-auto space-y-4">
-      <div className="bg-black rounded-xl aspect-video flex items-center justify-center overflow-hidden">
+      <div className="bg-black rounded-xl aspect-video max-h-[65dvh] w-full flex items-center justify-center overflow-hidden">
         {isMockLink ? (
           <video ref={videoRef} autoPlay muted playsInline className={`w-full h-full object-cover ${videoOff ? 'hidden' : ''}`} />
         ) : (
@@ -95,7 +95,7 @@ export default function VideoCall() {
         )}
         {isMockLink && videoOff && <div className="text-white text-sm">Video is off</div>}
       </div>
-      <div className="flex justify-center gap-4">
+      <div className="flex flex-wrap justify-center gap-2.5 sm:gap-4">
         <button className={`btn-secondary ${muted ? 'bg-slate-200' : ''}`} onClick={toggleMute}>{muted ? 'Unmute' : 'Mute'}</button>
         <button className={`btn-secondary ${videoOff ? 'bg-slate-200' : ''}`} onClick={toggleVideo}>{videoOff ? 'Start Video' : 'Stop Video'}</button>
         <button className="btn bg-red-600 text-white hover:bg-red-700" onClick={endCall}>End Call</button>

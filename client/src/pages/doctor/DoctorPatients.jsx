@@ -38,8 +38,11 @@ export default function DoctorPatients() {
   const toast = useToast();
 
   useEffect(() => {
-    api.get('/doctor/patients').then((res) => setPatients(res.data.patients)).finally(() => setLoading(false));
-  }, []);
+    api.get('/doctor/patients')
+      .then((res) => setPatients(res.data.patients || []))
+      .catch((err) => toast.error(apiErrorMessage(err)))
+      .finally(() => setLoading(false));
+  }, [toast]);
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -72,7 +75,7 @@ export default function DoctorPatients() {
       <div className="flex items-center justify-between flex-wrap gap-3">
         <h1 className="text-2xl font-bold">Your Patients</h1>
         <input
-          className="input max-w-xs"
+          className="input w-full sm:max-w-xs"
           placeholder="Search by name..."
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -80,9 +83,9 @@ export default function DoctorPatients() {
       </div>
 
       {loading ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3">
           {Array.from({ length: 12 }).map((_, i) => (
-            <div key={i} className="card space-y-2">
+            <div key={i} className="card !p-4 space-y-2">
               <Skeleton className="h-4 w-3/4" />
               <Skeleton className="h-3 w-1/2" />
               <Skeleton className="h-8 w-full rounded-lg mt-1" />
@@ -92,28 +95,28 @@ export default function DoctorPatients() {
       ) : filtered.length === 0 ? (
         <p className="text-sm text-slate-400">{patients.length === 0 ? 'No patients yet.' : 'No patients match that search.'}</p>
       ) : (
-        <StaggerGrid className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <StaggerGrid className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3">
           {filtered.map((p) => (
             <StaggerItem key={p.id}>
               <motion.div
                 whileHover={{ y: -5, scale: 1.02 }}
                 transition={{ type: 'spring', stiffness: 400, damping: 25 }}
-                className="card h-full flex flex-col items-start gap-2 hover:shadow-elevated transition-shadow"
+                className="card !p-4 min-w-0 h-full flex flex-col items-start gap-2 hover:shadow-elevated transition-shadow"
               >
                 <div className={`h-11 w-11 rounded-full bg-gradient-to-br ${gradientFor(p.id)} text-white flex items-center justify-center font-display font-bold text-sm shadow-xs`}>
                   {initialsOf(p.name)}
                 </div>
-                <div className="font-medium">{p.name}</div>
+                <div className="font-medium w-full truncate">{p.name}</div>
                 <div className="text-sm text-slate-500">{p.age} &middot; {p.gender}</div>
                 <div className="w-full flex flex-col gap-1.5 mt-1">
-                  <Link to={`/doctor/patients/${p.id}`} className="btn-secondary !px-3 !py-1.5 text-sm w-full text-center">
+                  <Link to={`/doctor/patients/${p.id}`} className="btn-secondary !px-3 !py-1.5 text-xs sm:text-sm w-full text-center">
                     View Details
                   </Link>
                   <button
                     type="button"
                     disabled={resolvingId === p.id}
                     onClick={() => writePrescription(p)}
-                    className="btn-primary !px-3 !py-1.5 text-sm w-full text-center disabled:opacity-60"
+                    className="btn-primary !px-3 !py-1.5 text-xs sm:text-sm w-full text-center disabled:opacity-60"
                   >
                     {resolvingId === p.id ? 'Opening...' : 'Write Prescription'}
                   </button>

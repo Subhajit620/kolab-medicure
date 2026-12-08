@@ -1,5 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import api from '../api/client';
+import { resetSocket } from '../api/socket';
 
 const AuthContext = createContext(null);
 
@@ -7,13 +8,23 @@ export function AuthProvider({ children }) {
   const [account, setAccount] = useState(null);
   const [patients, setPatients] = useState([]);
   const [loading, setLoading] = useState(true);
+  const lastAccountIdRef = useRef(null);
 
   const refresh = useCallback(async () => {
     try {
       const res = await api.get('/auth/me');
-      setAccount(res.data.account);
-      setPatients(res.data.patients || []);
+      const nextAccount = res.data?.account || null;
+      if (lastAccountIdRef.current !== (nextAccount?.id || null)) {
+        resetSocket();
+        lastAccountIdRef.current = nextAccount?.id || null;
+      }
+      setAccount(nextAccount);
+      setPatients(res.data?.patients || []);
     } catch {
+      if (lastAccountIdRef.current !== null) {
+        resetSocket();
+        lastAccountIdRef.current = null;
+      }
       setAccount(null);
       setPatients([]);
     } finally {
@@ -26,9 +37,16 @@ export function AuthProvider({ children }) {
   }, [refresh]);
 
   const logout = useCallback(async () => {
-    await api.post('/auth/logout');
-    setAccount(null);
-    setPatients([]);
+    try {
+      await api.post('/auth/logout');
+    } catch {
+      // Session may already be expired/revoked; always clear client state cleanly.
+    } finally {
+      resetSocket();
+      lastAccountIdRef.current = null;
+      setAccount(null);
+      setPatients([]);
+    }
   }, []);
 
   const switchActivePatient = useCallback(async (patientId) => {

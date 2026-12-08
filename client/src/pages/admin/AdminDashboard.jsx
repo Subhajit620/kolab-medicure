@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { AnimatePresence, motion } from '../../components/motion';
+import { motion } from '../../components/motion';
 import { ToastProvider } from '../../components/Toast';
 import { ConfirmProvider } from '../../components/ConfirmDialog';
+import PatientWelcomePopup from '../../components/patient/PatientWelcomeBanner';
 import DoctorsPanel from './panels/DoctorsPanel';
 import PatientsAndBookingPanel from './panels/PatientsAndBookingPanel';
 import SlotsPanel from './panels/SlotsPanel';
@@ -46,64 +47,189 @@ const TABS = [
 
 export default function AdminDashboard() {
   const [tab, setTab] = useState('patients');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const active = TABS.find((t) => t.key === tab);
   const Active = active?.Component;
 
+  const selectTab = (key) => {
+    setTab(key);
+    setMobileMenuOpen(false);
+  };
+
   return (
     <ToastProvider>
-    <ConfirmProvider>
-    <div className="theme-gold grid grid-cols-1 md:grid-cols-[250px_1fr] gap-6 items-start">
-      <motion.aside
-        initial={{ opacity: 0, x: -12 }}
-        animate={{ opacity: 1, x: 0 }}
-        transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-        className="bg-white rounded-[22px] shadow-[0_4px_24px_rgba(0,0,0,0.04)] border border-[#EBE3D8] p-4 space-y-1 md:sticky md:top-20"
-      >
-        <div className="flex items-center gap-2.5 px-2 pb-3 mb-1 border-b border-[#F0E5DA]">
-          <div className="h-9 w-9 shrink-0 rounded-full bg-[#CAA067] text-white flex items-center justify-center shadow-xs transition-transform duration-300 hover:scale-110">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="h-4.5 w-4.5">
-              <path d="M12 2 3 7v6c0 5 4 8.5 9 9 5-.5 9-4 9-9V7l-9-5Z" />
-            </svg>
-          </div>
-          <h1 className="text-[17px] font-display font-black text-[#2B434C] leading-tight">Admin Panel</h1>
-        </div>
+      <ConfirmProvider>
+        <PatientWelcomePopup role="ADMIN" name="Admin" />
+        <div className={`grid grid-cols-1 ${collapsed ? 'lg:grid-cols-[78px_1fr]' : 'lg:grid-cols-[220px_1fr] xl:grid-cols-[260px_1fr]'} gap-5 xl:gap-7 items-start transition-all duration-300`}>
+          {/* Mobile & Tablet Header + Horizontal Scrollable Tab Strip (< lg) */}
+          <div className="lg:hidden space-y-2.5 min-w-0">
+            <div className="bg-white rounded-2xl shadow-card border border-slate-200/80 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="h-9 w-9 shrink-0 rounded-xl bg-gradient-to-br from-emerald-600 to-teal-600 text-white flex items-center justify-center shadow-sm">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="h-4.5 w-4.5">
+                      <path d="M12 2 3 7v6c0 5 4 8.5 9 9 5-.5 9-4 9-9V7l-9-5Z" />
+                    </svg>
+                  </div>
+                  <div className="min-w-0">
+                    <h1 className="text-[16px] font-display font-bold text-slate-900 leading-tight truncate">
+                      Admin Control Desk
+                    </h1>
+                    <div className="text-xs text-emerald-700 font-bold truncate">
+                      {active?.label}
+                    </div>
+                  </div>
+                </div>
 
-        <nav className="flex flex-col gap-0.5">
-          {TABS.map((t, i) => (
-            <motion.button
-              key={t.key}
-              initial={{ opacity: 0, x: -8 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ duration: 0.25, delay: 0.04 * i }}
-              onClick={() => setTab(t.key)}
-              className={`relative w-full px-3 py-2.5 rounded-xl text-sm font-semibold text-left transition-colors duration-200 ${
-                tab === t.key ? 'text-white' : 'text-[#4B5B62] hover:bg-[#FAF3EC] hover:text-[#2B434C]'
-              }`}
-            >
-              {tab === t.key && (
-                <motion.span
-                  layoutId="admin-nav-pill"
-                  className="absolute inset-0 rounded-xl shadow-[0_2px_10px_rgba(202,160,103,0.35)]"
-                  style={{ backgroundColor: '#CAA067' }}
-                  transition={{ type: 'spring', stiffness: 500, damping: 35 }}
-                />
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen((v) => !v)}
+                  className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="h-4 w-4">
+                    {mobileMenuOpen ? (
+                      <path d="M18 6 6 18M6 6l12 12" />
+                    ) : (
+                      <path d="M4 6h16M4 12h16M4 18h16" />
+                    )}
+                  </svg>
+                  <span>Modules</span>
+                </button>
+              </div>
+
+              {mobileMenuOpen && (
+                <nav aria-label="Admin modules" className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-3 border-t border-slate-100 max-h-[60dvh] overflow-y-auto">
+                  {TABS.map((t) => (
+                    <button
+                      key={t.key}
+                      type="button"
+                      onClick={() => selectTab(t.key)}
+                      className={`flex items-center gap-2.5 px-3 py-2.5 min-h-[44px] rounded-xl text-xs sm:text-sm font-semibold text-left transition-colors cursor-pointer ${
+                        tab === t.key
+                          ? 'bg-emerald-600 text-white shadow-xs'
+                          : 'bg-slate-50/70 text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                    >
+                      <Icon path={t.icon} className="h-4 w-4 shrink-0" />
+                      <span className="truncate">{t.label}</span>
+                    </button>
+                  ))}
+                </nav>
               )}
-              <span className="relative flex items-center gap-2.5">
-                <Icon path={t.icon} />
-                {t.label}
-              </span>
-            </motion.button>
-          ))}
-        </nav>
-      </motion.aside>
+            </div>
 
-      <div className="min-w-0 w-full">
-        <div key={tab} className="w-full">
-          {Active && <Active />}
+            {/* Fast Horizontal Scrollable Pill Strip on Mobile/Tablet */}
+            {!mobileMenuOpen && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                {TABS.map((t) => (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => selectTab(t.key)}
+                    className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                      tab === t.key
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'bg-white text-slate-600 border border-slate-200/80 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Icon path={t.icon} className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Desktop Modern SaaS Sidebar (lg+) */}
+          <motion.aside
+            initial={{ opacity: 0, x: -12 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+            className="hidden lg:flex flex-col bg-white rounded-2xl shadow-card border border-slate-200/80 p-3.5 space-y-4 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto"
+          >
+            {/* Admin Header Badge */}
+            <div className={`rounded-xl bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950 text-white ${collapsed ? 'p-2 flex flex-col items-center' : 'p-3.5'} flex items-center gap-3`}>
+              <div className="h-9 w-9 shrink-0 rounded-xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 flex items-center justify-center shadow-xs">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="h-4.5 w-4.5">
+                  <path d="M12 2 3 7v6c0 5 4 8.5 9 9 5-.5 9-4 9-9V7l-9-5Z" />
+                </svg>
+              </div>
+              {!collapsed && (
+                <div className="min-w-0">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">Operations</div>
+                  <h1 className="text-[15px] font-display font-bold text-white leading-tight truncate">Admin Console</h1>
+                </div>
+              )}
+            </div>
+
+            <nav className="flex flex-col gap-0.5 flex-1">
+              {TABS.map((t, i) => {
+                const isActive = tab === t.key;
+                return (
+                  <motion.button
+                    key={t.key}
+                    initial={{ opacity: 0, x: -8 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ duration: 0.25, delay: 0.03 * i }}
+                    onClick={() => setTab(t.key)}
+                    title={collapsed ? t.label : undefined}
+                    className={`group relative w-full ${collapsed ? 'justify-center px-2' : 'px-3'} py-2.5 rounded-xl text-[13px] font-medium text-left transition-all duration-200 cursor-pointer flex items-center ${
+                      isActive ? 'text-emerald-900 bg-emerald-50/90 font-semibold' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                    }`}
+                  >
+                    {isActive && (
+                      <motion.span
+                        layoutId="admin-nav-indicator"
+                        className="absolute left-0 top-2 bottom-2 w-1 bg-emerald-600 rounded-r-full"
+                        transition={{ type: 'spring', stiffness: 500, damping: 35 }}
+                      />
+                    )}
+                    <span className={`relative flex items-center ${collapsed ? 'justify-center' : 'gap-2.5'} truncate`}>
+                      <Icon
+                        path={t.icon}
+                        className={`h-[18px] w-[18px] shrink-0 transition-colors ${
+                          isActive ? 'text-emerald-600' : 'text-slate-400 group-hover:text-slate-600'
+                        }`}
+                      />
+                      {!collapsed && <span className="truncate">{t.label}</span>}
+                    </span>
+                  </motion.button>
+                );
+              })}
+            </nav>
+
+            {/* Collapse Toggle */}
+            <div className="pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setCollapsed((c) => !c)}
+                className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-medium text-slate-500 hover:text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer"
+                title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className={`h-4 w-4 transition-transform ${collapsed ? 'rotate-180' : ''}`}
+                >
+                  <path d="m15 18-6-6 6-6" />
+                </svg>
+                {!collapsed && <span>Collapse Sidebar</span>}
+              </button>
+            </div>
+          </motion.aside>
+
+          <div className="min-w-0 w-full">
+            <div key={tab} className="w-full">
+              {Active && <Active />}
+            </div>
+          </div>
         </div>
-      </div>
-    </div>
-    </ConfirmProvider>
+      </ConfirmProvider>
     </ToastProvider>
   );
 }

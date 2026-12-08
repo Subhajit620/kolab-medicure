@@ -33,15 +33,24 @@ sandbox keys and the same code paths call the real APIs.
 2. **Payment gateway** (no raw card data ever touches this server) —
    `integrations/payment.js`, targets Razorpay via the official SDK: order
    creation, checkout signature verification, webhook verification, and
-   refunds. Mock mode simulates orders/signatures/refunds deterministically.
-3. **WebRTC video calling** — `integrations/video.js`, targets Daily.co's
-   REST API (a room is created once, at payment confirmation, and its URL
-   is stored on the appointment). Mock mode returns a fake room URL; the
-   frontend falls back to a local camera/mic preview so mute/video/end-call
-   are still demonstrably real.
-4. **Cloud file storage** — `integrations/storage.js`, targets any
-   S3-compatible bucket. Mock mode writes to `server/uploads/` and serves
-   it statically.
+   refunds. Configure the Razorpay key ID, key secret, and webhook secret
+   for live checkout. Point the webhook at `/api/payments/webhook` and
+   subscribe to `payment.captured` and `payment.failed`. Paid bookings hold
+   the slot temporarily while payment is verified. Zero-fee bookings confirm
+   without checkout. Mock checkout is available in development and tests.
+3. **WebRTC video calling** — both participants use the same in-app link and
+   sign in to the account on the appointment. The room opens 15 minutes before
+   the scheduled start and closes two hours after it starts, or when the doctor
+   ends the call. Production uses HTTPS and a unique `JWT_SECRET` of at least
+   32 characters. Set `CLIENT_ORIGIN` to the public HTTPS site and proxy
+   `/socket.io` with WebSocket support. For networks that need a relay, set
+   `CONSULTATION_TURN_URLS` to the coturn URLs and
+   `CONSULTATION_TURN_SECRET` to coturn's REST shared secret. The app issues
+   short-lived credentials to authorized participants.
+4. **File storage** — the app delivers both local and S3 files through an
+   authenticated download route. In production, use a private bucket and
+   grant the server credentials permission to read and write objects.
+   Remove public bucket or CDN access for previously distributed files.
 
 ## Project layout
 
@@ -158,4 +167,4 @@ against Postgres, and the flows above have been exercised end-to-end
 Postgres instance during development. Production hardening you'd still want
 before a real launch: HTTPS termination (the app assumes a TLS-terminating
 proxy in front of it), structured log shipping, retry/backoff around the
-external APIs, and a real S3/Daily/Razorpay/WhatsApp account per environment.
+external APIs, and real storage, payments and messaging credentials per environment.

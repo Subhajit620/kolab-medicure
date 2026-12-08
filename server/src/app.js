@@ -8,6 +8,7 @@ const { errorHandler } = require('./middleware/errorHandler');
 
 const authRoutes = require('./routes/auth');
 const patientRoutes = require('./routes/patients');
+const patientPortalRoutes = require('./routes/patientPortal');
 const specialityRoutes = require('./routes/specialities');
 const doctorRoutes = require('./routes/doctors');
 const appointmentRoutes = require('./routes/appointments');
@@ -16,27 +17,42 @@ const queryRoutes = require('./routes/queries');
 const supportRoutes = require('./routes/support');
 const doctorPortalRoutes = require('./routes/doctorPortal');
 const adminRoutes = require('./routes/admin');
+const uploadRoutes = require('./routes/uploads');
 
 function createApp() {
   const app = express();
   app.set('trust proxy', 1);
 
-  app.use(cors({ origin: true, credentials: true }));
+  app.use((req, res, next) => cors({
+    origin(origin, callback) {
+      const ownOrigin = `${req.protocol}://${req.get('host')}`;
+      if (!origin || origin === ownOrigin || env.clientOrigins.includes(origin)) {
+        return callback(null, Boolean(origin));
+      }
+      const error = new Error('This browser origin is not allowed');
+      error.status = 403;
+      error.code = 'ORIGIN_FORBIDDEN';
+      callback(error);
+    },
+    credentials: true,
+  })(req, res, next));
+
+  app.use(cookieParser());
 
   // The payment webhook needs the raw request body to verify its
   // signature, so it must be wired up *before* the global json parser.
-  app.use('/api/payments', express.raw({ type: 'application/json' }), paymentRoutes);
-
+  app.use('/api/payments/webhook', express.raw({ type: 'application/json', limit: '2mb' }));
   app.use(express.json({ limit: '2mb' }));
-  app.use(cookieParser());
 
-  // Locally-uploaded files (mock storage mode) are served from here.
-  app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
+  app.use('/api/payments', paymentRoutes);
+
+  app.use('/uploads', uploadRoutes);
 
   app.get('/api/health', (req, res) => res.json({ ok: true, env: env.nodeEnv }));
 
   app.use('/api/auth', authRoutes);
   app.use('/api/patients', patientRoutes);
+  app.use('/api/patient-portal', patientPortalRoutes);
   app.use('/api/specialities', specialityRoutes);
   app.use('/api/doctors', doctorRoutes);
   app.use('/api/appointments', appointmentRoutes);

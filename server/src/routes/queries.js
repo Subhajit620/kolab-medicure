@@ -4,7 +4,7 @@ const multer = require('multer');
 const env = require('../config/env');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { requireActivePatient } = require('../middleware/activePatient');
-const { uploadFile } = require('../integrations/storage');
+const { uploadFile, protectedFileUrl } = require('../integrations/storage');
 const { audit } = require('../utils/audit');
 const { ApiError } = require('../utils/errors');
 
@@ -46,8 +46,12 @@ router.post(
   async (req, res, next) => {
     try {
       const { description, category } = req.body || {};
-      if (!description || !description.trim()) throw new ApiError(400, 'description is required', 'EMPTY_QUERY');
-      if (description.length > MAX_LEN) throw new ApiError(400, `description must be ${MAX_LEN} characters or fewer`, 'TOO_LONG');
+      if (typeof description !== 'string' || !description.trim()) {
+        throw new ApiError(400, 'description is required', 'EMPTY_QUERY');
+      }
+      if (description.trim().length > MAX_LEN) {
+        throw new ApiError(400, `description must be ${MAX_LEN} characters or fewer`, 'TOO_LONG');
+      }
 
       let attachmentUrl = null;
       if (req.file) {
@@ -59,9 +63,26 @@ router.post(
         attachmentUrl = uploaded.url;
       }
 
-      const speciality = await matchSpeciality(description, category);
+      const speciality = await matchSpeciality(description, typeof category === 'string' ? category : '');
       const doctors = speciality
-        ? await prisma.doctor.findMany({ where: { specialityId: speciality.id, active: true }, orderBy: { rating: 'desc' }, take: 5 })
+        ? await prisma.doctor.findMany({
+            where: { specialityId: speciality.id, active: true },
+            select: {
+              id: true,
+              name: true,
+              specialityId: true,
+              fee: true,
+              clinicFee: true,
+              rating: true,
+              languages: true,
+              experienceYrs: true,
+              registrationNo: true,
+              bio: true,
+              photoUrl: true,
+            },
+            orderBy: { rating: 'desc' },
+            take: 5,
+          })
         : [];
 
       const query = await prisma.query.create({
@@ -69,7 +90,7 @@ router.post(
           accountId: req.account.id,
           patientId: req.activePatient.id,
           description: description.trim(),
-          category: category || null,
+          category: typeof category === 'string' && category.trim() ? category.trim() : null,
           attachmentUrl,
           matchedSpecialityId: speciality?.id || null,
           status: 'ROUTED',
@@ -79,7 +100,7 @@ router.post(
       await audit(req.account.id, 'QUERY_POSTED', { queryId: query.id, specialityId: speciality?.id });
 
       res.status(201).json({
-        query,
+        query: { ...query, attachmentUrl: protectedFileUrl(query.attachmentUrl) },
         matchedSpeciality: speciality ? { id: speciality.id, name: speciality.name } : null,
         recommendedDoctors: doctors,
       });
@@ -91,8 +112,34 @@ router.post(
 
 router.get('/mine', requireAuth, requireRole('PATIENT'), async (req, res, next) => {
   try {
-    const queries = await prisma.query.findMany({ where: { accountId: req.account.id }, orderBy: { createdAt: 'desc' } });
-    res.json({ queries });
+    const { patientId } = req.query;
+    const targetPatientId =
+      patientId === 'all'
+        ? null
+        : patientId
+        ? String(patientId)
+        : req.account.activePatientId || null;
+
+    const [queries, specialities] = await Promise.all([
+      prisma.query.findMany({
+        where: {
+          accountId: req.account.id,
+          ...(targetPatientId ? { patientId: targetPatientId } : {}),
+        },
+        include: { patient: true },
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.speciality.findMany(),
+    ]);
+
+    const specMap = Object.fromEntries(specialities.map((s) => [s.id, s.name]));
+    res.json({
+      queries: queries.map((q) => ({
+        ...q,
+        attachmentUrl: protectedFileUrl(q.attachmentUrl),
+        matchedSpecialityName: q.matchedSpecialityId ? specMap[q.matchedSpecialityId] || 'General Physician' : 'General Physician',
+      })),
+    });
   } catch (err) {
     next(err);
   }

@@ -1,11 +1,22 @@
 const { PrismaClient } = require('@prisma/client');
+const env = require('../src/config/env');
 const prisma = new PrismaClient();
 
-function daysFromNow(n, hour, minute = 0) {
-  const d = new Date();
-  d.setUTCDate(d.getUTCDate() + n);
-  d.setUTCHours(hour, minute, 0, 0);
-  return d;
+if (env.nodeEnv === 'production' && process.env.ALLOW_PRODUCTION_SEED !== 'true') {
+  console.error('Refusing to run demo seed in production. Set ALLOW_PRODUCTION_SEED=true only if intentional.');
+  process.exit(1);
+}
+
+function daysFromNow(n, istHour, minute = 0) {
+  const now = new Date();
+  const istNow = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+  istNow.setDate(istNow.getDate() + n);
+  const y = istNow.getFullYear();
+  const m = String(istNow.getMonth() + 1).padStart(2, '0');
+  const d = String(istNow.getDate()).padStart(2, '0');
+  const hh = String(istHour).padStart(2, '0');
+  const mm = String(minute).padStart(2, '0');
+  return new Date(`${y}-${m}-${d}T${hh}:${mm}:00+05:30`);
 }
 
 function daysAgo(n, hour, minute = 0) {
@@ -259,10 +270,11 @@ async function main() {
   // canonical "+91XXXXXXXXXX" form (see server/src/utils/mobile.js) -
   // auth.js normalizes every login attempt to this same form before
   // lookup, so "8101421053" and "+918101421053" both reach this account.
+  const adminMobile = env.reservedAdminMobile || '+918101421053';
   await prisma.account.upsert({
-    where: { mobile: '+918101421053' },
+    where: { mobile: adminMobile },
     update: { role: 'ADMIN' },
-    create: { mobile: '+918101421053', role: 'ADMIN', verified: true, acceptedPolicyAt: new Date() },
+    create: { mobile: adminMobile, role: 'ADMIN', verified: true, acceptedPolicyAt: new Date() },
   });
 
   // ---- Specialities ----

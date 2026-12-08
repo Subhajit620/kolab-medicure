@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from '../../components/motion';
 import api, { apiErrorMessage } from '../../api/client';
 
@@ -34,14 +34,14 @@ const COMMON_DIAGNOSES = [
 ];
 
 const COMMON_MEDICINES = [
-  { form: 'Tab.', name: 'Paracetamol', dosage: '650mg', freq: '1-0-1', food: 'After Food (Post-prandial)', duration: '3 Days', instr: 'For fever and body ache. Max 3 tabs/day.' },
-  { form: 'Tab.', name: 'Amoxicillin + Clavulanic Acid (Augmentin)', dosage: '625mg', freq: '1-0-1', food: 'After Food (Post-prandial)', duration: '5 Days', instr: 'Complete full 5-day course without skipping.' },
-  { form: 'Tab.', name: 'Pantoprazole', dosage: '40mg', freq: '1-0-0', food: 'Before Food (Empty stomach)', duration: '7 Days', instr: 'Take 30 mins before breakfast in the morning.' },
-  { form: 'Tab.', name: 'Cetirizine', dosage: '10mg', freq: '0-0-1', food: 'At Bedtime (HS)', duration: '5 Days', instr: 'Take at night. May cause mild drowsiness.' },
-  { form: 'Tab.', name: 'Azithromycin', dosage: '500mg', freq: '1-0-0', food: 'After Food (Post-prandial)', duration: '3 Days', instr: 'Take once daily 1 hour after meal.' },
-  { form: 'Tab.', name: 'Montelukast + Levocetirizine', dosage: '10mg/5mg', freq: '0-0-1', food: 'At Bedtime (HS)', duration: '7 Days', instr: 'Nightly dose for allergic cough/cold.' },
-  { form: 'Syp.', name: 'Ascoril D Plus / Cough Syrup', dosage: '10ml', freq: '1-1-1', food: 'After Food (Post-prandial)', duration: '5 Days', instr: 'Sip warm water after taking syrup.' },
-  { form: 'Tab.', name: 'Vitamin C + Zinc Chewable', dosage: '500mg', freq: '1-0-0', food: 'After Food (Post-prandial)', duration: '15 Days', instr: 'Chew tablet daily for immunity support.' },
+  "Paracetamol",
+  "Amoxicillin + Clavulanic Acid (Augmentin)",
+  "Pantoprazole",
+  "Cetirizine",
+  "Azithromycin",
+  "Montelukast + Levocetirizine",
+  "Ascoril D Plus / Cough Syrup",
+  "Vitamin C + Zinc Chewable"
 ];
 
 const LAB_TEST_SUGGESTIONS = [
@@ -65,13 +65,45 @@ const ADVICE_SUGGESTIONS = [
   'Seek immediate emergency care if breathlessness or high fever persists.',
 ];
 
+const EMPTY_MEDICINE = { form: '', name: '', dosage: '', frequency: '', duration: '', foodRelation: '', instructions: '' };
+
+function VitalsSummary({ vitals, unavailable }) {
+  const measurements = [
+    ['Blood pressure', vitals?.bp, 'mmHg'],
+    ['Systolic blood pressure', vitals?.bp ? null : vitals?.systolic, 'mmHg'],
+    ['Diastolic blood pressure', vitals?.bp ? null : vitals?.diastolic, 'mmHg'],
+    ['Oxygen saturation', vitals?.spo2, '%'],
+    ['Pulse', vitals?.pulse, 'bpm'],
+    ['Temperature', vitals?.temp, '°F'],
+    ['Fasting glucose', vitals?.sugar, 'mg/dL'],
+  ].filter(([, value]) => value != null);
+  return (
+    <section className="rounded-2xl border border-white/10 bg-white/5 p-3 text-xs text-slate-200" aria-live="polite">
+      <h4 className="mb-2 font-bold text-white">Latest recorded vitals</h4>
+      {unavailable ? <p>Could not load readings.</p> : measurements.length ? (
+        <dl className="grid grid-cols-2 gap-2">
+          {measurements.map(([label, value, unit]) => (
+            <div key={label}>
+              <dt className="text-slate-400">{label}</dt>
+              <dd>{value} {unit}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : <p>No measurements recorded.</p>}
+      {vitals?.updatedAt && (
+        <p className="mt-2 text-slate-400">Most recent measurement {new Date(vitals.updatedAt).toLocaleString()}</p>
+      )}
+    </section>
+  );
+}
+
 export default function ClinicalWorkspaceDrawer({
   isOpen,
   onClose,
   appointment,
   role,
   vitals,
-  onVitalsUpdate,
+  vitalsUnavailable,
   messages = [],
   onSendMessage,
   onPrescriptionIssued,
@@ -80,56 +112,80 @@ export default function ClinicalWorkspaceDrawer({
 
   // Prescription Form State
   const [diagnosis, setDiagnosis] = useState('');
-  const [medicines, setMedicines] = useState([
-    {
-      form: 'Tab.',
-      name: 'Paracetamol',
-      dosage: '650mg',
-      frequency: '1-0-1',
-      foodRelation: 'After Food (Post-prandial)',
-      duration: '3 Days',
-      instructions: 'For fever and body ache',
-    },
-  ]);
+  const [medicines, setMedicines] = useState([{ ...EMPTY_MEDICINE }]);
   const [labTests, setLabTests] = useState('');
-  const [clinicalAdvice, setClinicalAdvice] = useState(
-    'Drink warm fluids, take proper rest, and avoid oily/cold foods. Report if symptoms persist.'
-  );
-  const [followUp, setFollowUp] = useState('Review after 3-5 days or SOS if symptoms worsen');
+  const [clinicalAdvice, setClinicalAdvice] = useState('');
+  const [followUp, setFollowUp] = useState('');
   const [showPreviewModal, setShowPreviewModal] = useState(false);
 
   const [savingRx, setSavingRx] = useState(false);
   const [rxSuccessMsg, setRxSuccessMsg] = useState('');
   const [rxError, setRxError] = useState('');
 
-  // Patient Health Chart Tab State
+  // Doctor Workspace & Patient Health Chart Tab State
+  const [doctorTab, setDoctorTab] = useState('rx'); // rx | docs | chat
   const [patientTab, setPatientTab] = useState('rx'); // rx | docs | chat
   const [chatInput, setChatInput] = useState('');
   const [selectedDoc, setSelectedDoc] = useState(null);
+  const hydratedApptRef = useRef(null);
 
-  const handleAddMedicine = (med) => {
-    setMedicines((prev) => [
-      ...prev,
-      med
-        ? {
-            form: med.form || 'Tab.',
-            name: med.name,
-            dosage: med.dosage,
-            frequency: med.freq || '1-0-1',
-            foodRelation: med.food || 'After Food (Post-prandial)',
-            duration: med.duration || '5 Days',
-            instructions: med.instr || '',
-          }
-        : {
-            form: 'Tab.',
-            name: '',
-            dosage: '500mg',
-            frequency: '1-0-1',
-            foodRelation: 'After Food (Post-prandial)',
-            duration: '5 Days',
-            instructions: 'After meals',
-          },
-    ]);
+  // Hydrate previously issued prescription into the doctor form once per appointment
+  useEffect(() => {
+    const rx = appointment?.prescription;
+    if (!isDoctor || !appointment?.id || !rx || hydratedApptRef.current === `${appointment.id}:${rx.id || ''}`) return;
+    hydratedApptRef.current = `${appointment.id}:${rx.id || ''}`;
+    if (Array.isArray(rx.medicines) && rx.medicines.length > 0) {
+      setMedicines(rx.medicines.map((m) => ({
+        form: m.form || '',
+        name: m.name || '',
+        dosage: m.dosage || '',
+        frequency: m.frequency || '1-0-1',
+        foodRelation: m.foodRelation || 'After Food (Post-prandial)',
+        duration: m.duration || '5 Days',
+        instructions: m.instructions || '',
+      })));
+    }
+    if (rx.notes) {
+      const diagMatch = rx.notes.match(/\[PROVISIONAL DIAGNOSIS\]\n([\s\S]*?)(?:\n\n\[|$)/);
+      const labMatch = rx.notes.match(/\[ADVISED INVESTIGATIONS \/ LAB TESTS\]\n([\s\S]*?)(?:\n\n\[|$)/);
+      const advMatch = rx.notes.match(/\[GENERAL & DIETARY ADVICE\]\n([\s\S]*?)(?:\n\n\[|$)/);
+      const fuMatch = rx.notes.match(/\[FOLLOW-UP SCHEDULE\]\n([\s\S]*?)(?:\n\n\[|$)/);
+      if (diagMatch) setDiagnosis(diagMatch[1].trim());
+      if (labMatch) setLabTests(labMatch[1].trim());
+      if (advMatch) setClinicalAdvice(advMatch[1].trim());
+      if (fuMatch) setFollowUp(fuMatch[1].trim());
+      if (!diagMatch && !labMatch && !advMatch && !fuMatch) {
+        setClinicalAdvice(rx.notes);
+      }
+    }
+  }, [isDoctor, appointment?.id, appointment?.prescription]);
+
+  // Close preview modals on Escape key
+  useEffect(() => {
+    if (!showPreviewModal && !selectedDoc) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        if (selectedDoc) setSelectedDoc(null);
+        else if (showPreviewModal) setShowPreviewModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showPreviewModal, selectedDoc]);
+
+  // Clean up any leftover print portal on unmount
+  useEffect(() => () => {
+    document.getElementById('prescription-print-portal')?.remove();
+  }, []);
+
+  const handleAddMedicine = (name = '') => {
+    const medicine = { ...EMPTY_MEDICINE, name };
+    setMedicines((previous) => {
+      const last = previous.at(-1);
+      return name && last && !Object.values(last).some(Boolean)
+        ? [...previous.slice(0, -1), medicine]
+        : [...previous, medicine];
+    });
   };
 
   const handleRemoveMedicine = (idx) => {
@@ -163,9 +219,9 @@ export default function ClinicalWorkspaceDrawer({
   const handleSavePrescription = async (e) => {
     if (e) e.preventDefault();
     if (!appointment?.id) return;
-    const validMeds = medicines.filter((m) => m.name && m.name.trim());
-    if (validMeds.length === 0) {
-      setRxError('Please specify at least one valid medication name.');
+    const validMeds = medicines.filter((medicine) => Object.values(medicine).some((value) => value.trim()));
+    if (!validMeds.length || validMeds.some((medicine) => ['name', 'dosage', 'frequency', 'duration'].some((key) => !medicine[key].trim()))) {
+      setRxError('Enter a name, dose, frequency and duration for every medication.');
       return;
     }
 
@@ -226,7 +282,7 @@ export default function ClinicalWorkspaceDrawer({
           animate={{ opacity: 1, x: 0 }}
           exit={{ opacity: 0, x: 440 }}
           transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-          className="fixed sm:absolute inset-x-1.5 top-14 bottom-1.5 sm:top-2 sm:bottom-2 sm:left-auto sm:right-2 w-auto sm:w-[440px] lg:w-[540px] bg-[#0E1726]/98 backdrop-blur-2xl border border-white/20 rounded-2xl sm:rounded-[28px] shadow-2xl flex flex-col z-40 overflow-hidden select-text text-white font-sans"
+          className="fixed sm:absolute inset-x-1.5 top-14 bottom-[72px] sm:top-2 sm:bottom-2 sm:left-auto sm:right-2 w-auto sm:w-[min(440px,calc(100%-1rem))] lg:w-[min(540px,calc(100%-1rem))] bg-[#0E1726]/98 backdrop-blur-2xl border border-white/20 rounded-2xl sm:rounded-[28px] shadow-2xl flex flex-col z-40 overflow-hidden select-text text-white font-sans"
         >
           {/* ================================================================= */}
           {/* 1. DOCTOR WORKSPACE: STANDARD DIGITAL PRESCRIPTION GENERATOR     */}
@@ -234,30 +290,30 @@ export default function ClinicalWorkspaceDrawer({
           {isDoctor ? (
             <div className="flex flex-col h-full overflow-hidden">
               {/* Top Header */}
-              <div className="p-4 sm:p-5 border-b border-white/10 flex items-center justify-between shrink-0 bg-white/5">
-                <div className="flex items-center gap-3">
-                  <div className="h-10 w-10 rounded-2xl bg-gradient-to-br from-[#CAA067] to-[#987238] text-white flex items-center justify-center font-serif font-black text-xl shadow-md border border-white/20">
+              <div className="p-3.5 sm:p-5 border-b border-white/10 flex items-center justify-between gap-2 shrink-0 bg-white/5">
+                <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+                  <div className="h-9 w-9 sm:h-10 sm:w-10 shrink-0 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-700 text-white flex items-center justify-center font-serif font-black text-lg sm:text-xl shadow-md border border-white/20">
                     ℞
                   </div>
-                  <div>
-                    <h3 className="font-extrabold text-sm sm:text-base text-white font-display flex items-center gap-2">
-                      Digital Prescription Desk
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#CAA067]/25 text-[#E6C687] border border-[#CAA067]/40 font-bold uppercase">
+                  <div className="min-w-0 flex-1">
+                    <h3 className="font-extrabold text-sm sm:text-base text-white font-display flex items-center gap-2 min-w-0">
+                      <span className="truncate">Digital Prescription Desk</span>
+                      <span className="hidden sm:inline-flex shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold uppercase">
                         Standard
                       </span>
                     </h3>
-                    <p className="text-[11px] text-slate-300">
+                    <p className="text-[11px] text-slate-300 truncate">
                       Patient:{' '}
                       <strong className="text-white font-bold">{appointment?.patient?.name || 'Patient'}</strong>
                       {appointment?.patient?.age ? ` (${appointment.patient.age}y)` : ''}
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => setShowPreviewModal(true)}
-                    className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-bold text-slate-200 transition-colors cursor-pointer flex items-center gap-1"
+                    className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-bold text-slate-200 transition-colors cursor-pointer flex items-center gap-1 shrink-0"
                     title="Live Prescription Preview"
                   >
                     <span>👁️</span>
@@ -266,7 +322,7 @@ export default function ClinicalWorkspaceDrawer({
                   <button
                     type="button"
                     onClick={onClose}
-                    className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-slate-300 flex items-center justify-center text-sm font-bold transition-colors cursor-pointer"
+                    className="w-8 h-8 shrink-0 rounded-full bg-white/10 hover:bg-white/20 text-slate-300 flex items-center justify-center text-sm font-bold transition-colors cursor-pointer"
                     title="Close Drawer"
                   >
                     ✕
@@ -274,7 +330,106 @@ export default function ClinicalWorkspaceDrawer({
                 </div>
               </div>
 
+              {/* Doctor Workspace Navigation Tabs */}
+              <div className="flex items-center gap-1.5 p-2 bg-white/5 border-b border-white/10 overflow-x-auto text-xs shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setDoctorTab('rx')}
+                  className={`px-3 py-1.5 rounded-xl font-bold transition-all shrink-0 cursor-pointer ${
+                    doctorTab === 'rx' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  ℞ Prescription
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDoctorTab('docs')}
+                  className={`px-3 py-1.5 rounded-xl font-bold transition-all shrink-0 cursor-pointer ${
+                    doctorTab === 'docs' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  📁 Reports ({appointment?.documents?.length || 0})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDoctorTab('chat')}
+                  className={`px-3 py-1.5 rounded-xl font-bold transition-all shrink-0 cursor-pointer ${
+                    doctorTab === 'chat' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  💬 Chat ({messages.length})
+                </button>
+              </div>
+
+              {doctorTab === 'docs' && (
+                <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs scrollbar-thin">
+                  {(!appointment?.documents || appointment.documents.length === 0) ? (
+                    <div className="text-center py-12 text-slate-400 space-y-2 bg-[#131E30]/60 p-6 rounded-3xl border border-white/10">
+                      <div className="text-3xl">📁</div>
+                      <p className="font-bold text-white">No Attached Medical Records</p>
+                      <p className="text-[11px] text-slate-400">Reports uploaded by the patient for this visit will appear here.</p>
+                    </div>
+                  ) : (
+                    appointment.documents.map((doc) => (
+                      <div
+                        key={doc.id}
+                        onClick={() => setSelectedDoc(doc)}
+                        className="p-3.5 rounded-2xl bg-white/5 border border-white/10 hover:border-emerald-500 cursor-pointer transition-all flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="text-2xl">📑</span>
+                          <div className="min-w-0">
+                            <div className="font-bold text-white truncate">{doc.fileName}</div>
+                            <div className="text-[10px] text-slate-400">
+                              {doc.sizeBytes ? `${(doc.sizeBytes / 1024).toFixed(0)} KB` : 'Medical Report'}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-xs font-bold text-emerald-400 shrink-0">View ↗</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {doctorTab === 'chat' && (
+                <div className="flex-1 flex flex-col overflow-hidden p-4 space-y-3 text-xs">
+                  <div className="flex-1 space-y-2.5 overflow-y-auto scrollbar-thin">
+                    {messages.length === 0 ? (
+                      <p className="text-center text-slate-400 py-10">No in-call messages yet.</p>
+                    ) : (
+                      messages.map((m, i) => (
+                        <div
+                          key={m.id || i}
+                          className={`p-3 rounded-2xl ${
+                            m.senderRole === role
+                              ? 'bg-emerald-500/20 border border-emerald-500/40 text-white ml-6'
+                              : 'bg-white/10 border border-white/10 text-slate-200 mr-6'
+                          }`}
+                        >
+                          <div className="text-[10px] font-bold text-slate-400 mb-0.5">{m.senderRole}</div>
+                          <div className="leading-relaxed whitespace-pre-wrap">{m.body}</div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <form onSubmit={handleChatSubmit} className="pt-2 border-t border-white/10 flex gap-2 shrink-0">
+                    <input
+                      type="text"
+                      placeholder="Reply to patient..."
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      className="flex-1 bg-[#131E30] border border-white/20 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                    />
+                    <button type="submit" disabled={!chatInput.trim()} className="btn-primary !px-3 !py-2 text-xs disabled:opacity-40">
+                      Send
+                    </button>
+                  </form>
+                </div>
+              )}
+
               {/* Scrollable Prescription Generator Form */}
+              {doctorTab === 'rx' && (
               <form onSubmit={handleSavePrescription} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs scrollbar-thin">
                 {/* Alert Notifications */}
                 {rxSuccessMsg && (
@@ -301,7 +456,7 @@ export default function ClinicalWorkspaceDrawer({
 
                 {/* Patient Case Summary Card */}
                 <div className="p-3.5 rounded-2xl bg-[#131E30] border border-white/10 space-y-1.5">
-                  <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#CAA067]">
+                  <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-emerald-400">
                     <span>Patient Profile &amp; Chief Complaint</span>
                     <span>{new Date(appointment?.slot?.start || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                   </div>
@@ -315,6 +470,8 @@ export default function ClinicalWorkspaceDrawer({
                   </div>
                 </div>
 
+                <VitalsSummary vitals={vitals} unavailable={vitalsUnavailable} />
+
                 {/* 1. Clinical Diagnosis / Assessment */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
@@ -325,7 +482,7 @@ export default function ClinicalWorkspaceDrawer({
                   </div>
                   <input
                     type="text"
-                    className="w-full bg-[#131E30] border border-white/20 rounded-xl px-3.5 py-2.5 text-white font-medium text-xs placeholder:text-slate-500 focus:outline-none focus:border-[#CAA067] focus:ring-1 focus:ring-[#CAA067]"
+                    className="w-full bg-[#131E30] border border-white/20 rounded-xl px-3.5 py-2.5 text-white font-medium text-xs placeholder:text-slate-500 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500"
                     value={diagnosis}
                     onChange={(e) => setDiagnosis(e.target.value)}
                     placeholder="e.g. Acute Viral Bronchitis / Rhinopharyngitis"
@@ -337,7 +494,7 @@ export default function ClinicalWorkspaceDrawer({
                         key={d}
                         type="button"
                         onClick={() => setDiagnosis(d)}
-                        className="px-2 py-0.5 rounded-lg bg-white/5 hover:bg-[#CAA067]/20 border border-white/10 text-[10px] text-slate-300 hover:text-white transition-colors cursor-pointer"
+                        className="px-2 py-0.5 rounded-lg bg-white/5 hover:bg-emerald-500/20 border border-white/10 text-[10px] text-slate-300 hover:text-white transition-colors cursor-pointer"
                       >
                         + {d}
                       </button>
@@ -355,7 +512,7 @@ export default function ClinicalWorkspaceDrawer({
                     <button
                       type="button"
                       onClick={() => handleAddMedicine()}
-                      className="px-2.5 py-1 rounded-lg bg-[#CAA067]/20 hover:bg-[#CAA067]/30 border border-[#CAA067]/40 text-xs text-[#E6C687] font-bold transition-colors cursor-pointer"
+                      className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-xs text-emerald-300 font-bold transition-colors cursor-pointer"
                     >
                       + Add Drug
                     </button>
@@ -363,16 +520,16 @@ export default function ClinicalWorkspaceDrawer({
 
                   {/* Quick-add chips library */}
                   <div className="space-y-1 bg-white/5 p-2.5 rounded-2xl border border-white/10">
-                    <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Quick Add Common Telemedicine Drugs:</span>
+                    <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Quick-add medication names</span>
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       {COMMON_MEDICINES.map((cm) => (
                         <button
-                          key={cm.name}
+                          key={cm}
                           type="button"
                           onClick={() => handleAddMedicine(cm)}
-                          className="px-2.5 py-1 rounded-xl bg-[#131E30] hover:bg-[#CAA067]/30 border border-white/10 hover:border-[#CAA067] text-[10.5px] font-semibold text-slate-200 transition-colors cursor-pointer"
+                          className="px-2.5 py-1 rounded-xl bg-[#131E30] hover:bg-emerald-500/30 border border-white/10 hover:border-emerald-500 text-[10.5px] font-semibold text-slate-200 transition-colors cursor-pointer"
                         >
-                          + {cm.form} {cm.name} ({cm.dosage})
+                          + {cm}
                         </button>
                       ))}
                     </div>
@@ -384,16 +541,17 @@ export default function ClinicalWorkspaceDrawer({
                       <div key={idx} className="p-3.5 rounded-2xl bg-[#131E30] border border-white/15 space-y-2.5 relative shadow-md">
                         {/* Header: Number, Form Dropdown, Drug Name, Remove */}
                         <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
-                          <span className="h-6 w-6 rounded-lg bg-[#CAA067]/20 text-[#CAA067] text-xs font-bold flex items-center justify-center shrink-0">
+                          <span className="h-6 w-6 rounded-lg bg-emerald-500/20 text-emerald-400 text-xs font-bold flex items-center justify-center shrink-0">
                             #{idx + 1}
                           </span>
 
                           {/* Drug Form Selector */}
                           <select
-                            value={med.form || 'Tab.'}
+                            value={med.form}
                             onChange={(e) => handleMedChange(idx, 'form', e.target.value)}
-                            className="bg-[#0E1726] border border-white/20 rounded-lg px-2 py-1.5 text-xs font-bold text-[#E6C687] focus:outline-none focus:border-[#CAA067] cursor-pointer"
+                            className="bg-[#0E1726] border border-white/20 rounded-lg px-2 py-1.5 text-xs font-bold text-emerald-300 focus:outline-none focus:border-emerald-500 cursor-pointer"
                           >
+                            <option value="">Select form</option>
                             {DRUG_FORMS.map((form) => (
                               <option key={form} value={form} className="bg-[#0E1726] text-white">
                                 {form}
@@ -407,8 +565,7 @@ export default function ClinicalWorkspaceDrawer({
                             placeholder="Medicine name (e.g. Paracetamol / Augmentin)"
                             value={med.name}
                             onChange={(e) => handleMedChange(idx, 'name', e.target.value)}
-                            className="w-full sm:w-auto flex-1 min-w-[140px] bg-[#0E1726] border border-white/20 rounded-xl px-3 py-1.5 text-xs font-bold text-white placeholder:text-slate-500 focus:outline-none focus:border-[#CAA067]"
-                            required
+                            className="w-full sm:w-auto flex-1 min-w-[140px] bg-[#0E1726] border border-white/20 rounded-xl px-3 py-1.5 text-xs font-bold text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
                           />
 
                           {medicines.length > 1 && (
@@ -431,7 +588,7 @@ export default function ClinicalWorkspaceDrawer({
                               placeholder="e.g. 650mg, 500mg, 5ml"
                               value={med.dosage}
                               onChange={(e) => handleMedChange(idx, 'dosage', e.target.value)}
-                              className="w-full bg-[#0E1726] border border-white/15 rounded-lg px-2.5 py-1.5 text-white mt-0.5 focus:outline-none focus:border-[#CAA067]"
+                              className="w-full bg-[#0E1726] border border-white/15 rounded-lg px-2.5 py-1.5 text-white mt-0.5 focus:outline-none focus:border-emerald-500"
                             />
                           </div>
 
@@ -441,7 +598,7 @@ export default function ClinicalWorkspaceDrawer({
                               placeholder="e.g. 1-0-1 or SOS"
                               value={med.frequency}
                               onChange={(e) => handleMedChange(idx, 'frequency', e.target.value)}
-                              className="w-full bg-[#0E1726] border border-white/15 rounded-lg px-2.5 py-1.5 text-white mt-0.5 focus:outline-none focus:border-[#CAA067]"
+                              className="w-full bg-[#0E1726] border border-white/15 rounded-lg px-2.5 py-1.5 text-white mt-0.5 focus:outline-none focus:border-emerald-500"
                             />
                           </div>
 
@@ -451,7 +608,7 @@ export default function ClinicalWorkspaceDrawer({
                               placeholder="e.g. 5 Days"
                               value={med.duration}
                               onChange={(e) => handleMedChange(idx, 'duration', e.target.value)}
-                              className="w-full bg-[#0E1726] border border-white/15 rounded-lg px-2.5 py-1.5 text-white mt-0.5 focus:outline-none focus:border-[#CAA067]"
+                              className="w-full bg-[#0E1726] border border-white/15 rounded-lg px-2.5 py-1.5 text-white mt-0.5 focus:outline-none focus:border-emerald-500"
                             />
                           </div>
                         </div>
@@ -466,7 +623,7 @@ export default function ClinicalWorkspaceDrawer({
                               onClick={() => handleMedChange(idx, 'frequency', f.label)}
                               className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold transition-all cursor-pointer ${
                                 med.frequency === f.label
-                                  ? 'bg-[#CAA067] text-white'
+                                  ? 'bg-emerald-600 text-white'
                                   : 'bg-white/5 hover:bg-white/15 text-slate-300'
                               }`}
                               title={f.desc}
@@ -481,10 +638,11 @@ export default function ClinicalWorkspaceDrawer({
                           <div>
                             <label className="text-[9.5px] text-slate-400 font-bold uppercase">Relation to Food</label>
                             <select
-                              value={med.foodRelation || FOOD_RELATIONS[0]}
+                              value={med.foodRelation}
                               onChange={(e) => handleMedChange(idx, 'foodRelation', e.target.value)}
-                              className="w-full bg-[#0E1726] border border-white/15 rounded-lg px-2.5 py-1.5 text-slate-200 mt-0.5 focus:outline-none focus:border-[#CAA067] cursor-pointer"
+                              className="w-full bg-[#0E1726] border border-white/15 rounded-lg px-2.5 py-1.5 text-slate-200 mt-0.5 focus:outline-none focus:border-emerald-500 cursor-pointer"
                             >
+                              <option value="">Not specified</option>
                               {FOOD_RELATIONS.map((fr) => (
                                 <option key={fr} value={fr} className="bg-[#0E1726] text-white">
                                   {fr}
@@ -503,7 +661,7 @@ export default function ClinicalWorkspaceDrawer({
                                   onClick={() => handleMedChange(idx, 'duration', dp)}
                                   className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold cursor-pointer ${
                                     med.duration === dp
-                                      ? 'bg-[#CAA067] text-white'
+                                      ? 'bg-emerald-600 text-white'
                                       : 'bg-white/5 hover:bg-white/15 text-slate-300'
                                   }`}
                                 >
@@ -520,7 +678,7 @@ export default function ClinicalWorkspaceDrawer({
                             placeholder="Additional notes / instructions (e.g. Take with warm water, avoid dairy)"
                             value={med.instructions}
                             onChange={(e) => handleMedChange(idx, 'instructions', e.target.value)}
-                            className="w-full bg-[#0E1726] border border-white/10 rounded-lg px-2.5 py-1.5 text-[10.5px] text-slate-300 placeholder:text-slate-500 focus:outline-none focus:border-[#CAA067]"
+                            className="w-full bg-[#0E1726] border border-white/10 rounded-lg px-2.5 py-1.5 text-[10.5px] text-slate-300 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
                           />
                         </div>
                       </div>
@@ -530,7 +688,7 @@ export default function ClinicalWorkspaceDrawer({
                   <button
                     type="button"
                     onClick={() => handleAddMedicine()}
-                    className="w-full py-2.5 rounded-xl border border-dashed border-white/20 hover:border-[#CAA067] text-slate-300 hover:text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer bg-white/5"
+                    className="w-full py-2.5 rounded-xl border border-dashed border-white/20 hover:border-emerald-500 text-slate-300 hover:text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer bg-white/5"
                   >
                     <span>+</span>
                     <span>Add Another Medication Card</span>
@@ -545,7 +703,7 @@ export default function ClinicalWorkspaceDrawer({
                   </label>
                   <textarea
                     rows={2}
-                    className="w-full bg-[#131E30] border border-white/15 rounded-xl px-3.5 py-2 text-white text-xs placeholder:text-slate-500 focus:outline-none focus:border-[#CAA067]"
+                    className="w-full bg-[#131E30] border border-white/15 rounded-xl px-3.5 py-2 text-white text-xs placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
                     value={labTests}
                     onChange={(e) => setLabTests(e.target.value)}
                     placeholder="e.g. Complete Blood Count (CBC), Urine Routine..."
@@ -557,7 +715,7 @@ export default function ClinicalWorkspaceDrawer({
                         key={lt}
                         type="button"
                         onClick={() => handleAddLabTest(lt)}
-                        className="px-2 py-0.5 rounded-lg bg-white/5 hover:bg-[#CAA067]/20 border border-white/10 text-[10px] text-slate-300 hover:text-white transition-colors cursor-pointer"
+                        className="px-2 py-0.5 rounded-lg bg-white/5 hover:bg-emerald-500/20 border border-white/10 text-[10px] text-slate-300 hover:text-white transition-colors cursor-pointer"
                       >
                         + {lt}
                       </button>
@@ -573,7 +731,7 @@ export default function ClinicalWorkspaceDrawer({
                   </label>
                   <textarea
                     rows={2}
-                    className="w-full bg-[#131E30] border border-white/15 rounded-xl px-3.5 py-2 text-white text-xs placeholder:text-slate-500 focus:outline-none focus:border-[#CAA067]"
+                    className="w-full bg-[#131E30] border border-white/15 rounded-xl px-3.5 py-2 text-white text-xs placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
                     value={clinicalAdvice}
                     onChange={(e) => setClinicalAdvice(e.target.value)}
                     placeholder="Dietary precautions, hydration advice, red flags..."
@@ -585,7 +743,7 @@ export default function ClinicalWorkspaceDrawer({
                         key={adv}
                         type="button"
                         onClick={() => handleAddAdvice(adv)}
-                        className="px-2 py-0.5 rounded-lg bg-white/5 hover:bg-[#CAA067]/20 border border-white/10 text-[10px] text-slate-300 hover:text-white transition-colors cursor-pointer text-left"
+                        className="px-2 py-0.5 rounded-lg bg-white/5 hover:bg-emerald-500/20 border border-white/10 text-[10px] text-slate-300 hover:text-white transition-colors cursor-pointer text-left"
                       >
                         + {adv.slice(0, 32)}…
                       </button>
@@ -601,7 +759,7 @@ export default function ClinicalWorkspaceDrawer({
                   </label>
                   <input
                     type="text"
-                    className="w-full bg-[#131E30] border border-white/15 rounded-xl px-3.5 py-2 text-white text-xs placeholder:text-slate-500 focus:outline-none focus:border-[#CAA067]"
+                    className="w-full bg-[#131E30] border border-white/15 rounded-xl px-3.5 py-2 text-white text-xs placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
                     value={followUp}
                     onChange={(e) => setFollowUp(e.target.value)}
                     placeholder="e.g. Review after 3 days or SOS if symptoms worsen"
@@ -613,13 +771,14 @@ export default function ClinicalWorkspaceDrawer({
                   <button
                     type="submit"
                     disabled={savingRx}
-                    className="w-full bg-gradient-to-r from-[#CAA067] via-[#B88F55] to-[#A87F45] hover:brightness-110 text-white font-extrabold py-3.5 px-4 rounded-2xl shadow-xl transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 text-sm border border-white/20"
+                    className="w-full bg-gradient-to-r from-emerald-600 via-emerald-500 to-teal-600 hover:brightness-110 text-white font-extrabold py-3.5 px-4 rounded-2xl shadow-xl transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 text-sm border border-white/20"
                   >
                     <span>✨</span>
                     <span>{savingRx ? 'Issuing & Syncing Prescription…' : 'Generate & Issue Official Prescription'}</span>
                   </button>
                 </div>
               </form>
+              )}
             </div>
           ) : (
             /* ================================================================= */
@@ -656,7 +815,7 @@ export default function ClinicalWorkspaceDrawer({
                   type="button"
                   onClick={() => setPatientTab('rx')}
                   className={`px-3 py-1.5 rounded-xl font-bold transition-all shrink-0 cursor-pointer ${
-                    patientTab === 'rx' ? 'bg-[#CAA067] text-white' : 'text-slate-300 hover:text-white hover:bg-white/10'
+                    patientTab === 'rx' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white hover:bg-white/10'
                   }`}
                 >
                   💊 Prescription
@@ -665,7 +824,7 @@ export default function ClinicalWorkspaceDrawer({
                   type="button"
                   onClick={() => setPatientTab('docs')}
                   className={`px-3 py-1.5 rounded-xl font-bold transition-all shrink-0 cursor-pointer ${
-                    patientTab === 'docs' ? 'bg-[#CAA067] text-white' : 'text-slate-300 hover:text-white hover:bg-white/10'
+                    patientTab === 'docs' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white hover:bg-white/10'
                   }`}
                 >
                   📁 Reports ({appointment?.documents?.length || 0})
@@ -674,7 +833,7 @@ export default function ClinicalWorkspaceDrawer({
                   type="button"
                   onClick={() => setPatientTab('chat')}
                   className={`px-3 py-1.5 rounded-xl font-bold transition-all shrink-0 cursor-pointer ${
-                    patientTab === 'chat' ? 'bg-[#CAA067] text-white' : 'text-slate-300 hover:text-white hover:bg-white/10'
+                    patientTab === 'chat' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white hover:bg-white/10'
                   }`}
                 >
                   💬 Messages ({messages.length})
@@ -685,6 +844,7 @@ export default function ClinicalWorkspaceDrawer({
               <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs scrollbar-thin">
                 {patientTab === 'rx' && (
                   <div className="space-y-3">
+                    <VitalsSummary vitals={vitals} unavailable={vitalsUnavailable} />
                     {appointment?.prescription ? (
                       <div className="p-4 rounded-2xl bg-[#131E30] border border-emerald-500/40 space-y-3 shadow-lg">
                         <div className="flex items-center justify-between border-b border-white/10 pb-2">
@@ -703,7 +863,7 @@ export default function ClinicalWorkspaceDrawer({
                             <div key={idx} className="p-3 rounded-xl bg-black/40 border border-white/10 space-y-1">
                               <div className="flex items-center justify-between">
                                 <span className="font-bold text-white text-xs">{m.name}</span>
-                                <span className="text-[11px] font-semibold text-[#CAA067]">{m.dosage}</span>
+                                <span className="text-[11px] font-semibold text-emerald-400">{m.dosage}</span>
                               </div>
                               <div className="text-[11px] text-slate-300 flex items-center gap-2">
                                 <span className="px-1.5 py-0.5 rounded bg-white/10 text-white font-bold">{m.frequency}</span>
@@ -712,7 +872,7 @@ export default function ClinicalWorkspaceDrawer({
                               </div>
                               {m.instructions && (
                                 <div className="text-[10.5px] text-slate-300 pt-0.5 flex items-center gap-1">
-                                  <span className="text-[#CAA067]">ℹ️</span>
+                                  <span className="text-emerald-400">ℹ️</span>
                                   <span>{m.instructions}</span>
                                 </div>
                               )}
@@ -752,7 +912,7 @@ export default function ClinicalWorkspaceDrawer({
                         <div
                           key={doc.id}
                           onClick={() => setSelectedDoc(doc)}
-                          className="p-3.5 rounded-2xl bg-white/5 border border-white/10 hover:border-[#CAA067] cursor-pointer transition-all flex items-center justify-between gap-3"
+                          className="p-3.5 rounded-2xl bg-white/5 border border-white/10 hover:border-emerald-500 cursor-pointer transition-all flex items-center justify-between gap-3"
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <span className="text-2xl">📑</span>
@@ -763,7 +923,7 @@ export default function ClinicalWorkspaceDrawer({
                               </div>
                             </div>
                           </div>
-                          <span className="text-xs font-bold text-[#CAA067] shrink-0">View ↗</span>
+                          <span className="text-xs font-bold text-emerald-400 shrink-0">View ↗</span>
                         </div>
                       ))
                     )}
@@ -781,7 +941,7 @@ export default function ClinicalWorkspaceDrawer({
                             key={m.id || i}
                             className={`p-3 rounded-2xl ${
                               m.senderRole === role
-                                ? 'bg-[#CAA067]/25 border border-[#CAA067]/40 text-white ml-6'
+                                ? 'bg-emerald-500/20 border border-emerald-500/40 text-white ml-6'
                                 : 'bg-white/10 border border-white/10 text-slate-200 mr-6'
                             }`}
                           >
@@ -798,7 +958,7 @@ export default function ClinicalWorkspaceDrawer({
                         placeholder="Type a message..."
                         value={chatInput}
                         onChange={(e) => setChatInput(e.target.value)}
-                        className="flex-1 bg-[#131E30] border border-white/20 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#CAA067]"
+                        className="flex-1 bg-[#131E30] border border-white/20 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
                       />
                       <button type="submit" disabled={!chatInput.trim()} className="btn-primary !px-3 !py-2 text-xs disabled:opacity-40">
                         Send
@@ -827,7 +987,7 @@ export default function ClinicalWorkspaceDrawer({
             <div className="flex items-center justify-between border-b-2 border-slate-900/10 pb-4">
               <div>
                 <h2 className="text-xl font-extrabold text-slate-900 flex items-center gap-2">
-                  <span className="text-[#CAA067]">TUSKMED</span> TELECONSULT
+                  <span className="text-emerald-600">MEDICORE</span> SOLUTIONS
                 </h2>
                 <p className="text-xs text-slate-500 font-semibold">
                   Consultation Rx Slip &middot; ID: {appointment?.id?.slice(0, 8).toUpperCase() || 'TX-901'}
@@ -848,8 +1008,12 @@ export default function ClinicalWorkspaceDrawer({
               <div>
                 <p className="font-bold text-slate-400 uppercase text-[10px]">Attending Physician</p>
                 <p className="font-extrabold text-slate-900 text-sm">{appointment?.doctor?.name || 'Dr. Specialist'}</p>
-                <p className="text-slate-600">{appointment?.doctor?.speciality?.name || 'General Physician'}</p>
-                <p className="text-slate-500 text-[11px]">Reg: MCI/NMC-Verified</p>
+                <p className="text-slate-600">
+                  {appointment?.doctor?.speciality?.name || appointment?.doctor?.speciality || 'General Physician'}
+                </p>
+                <p className="text-slate-500 text-[11px]">
+                  Reg: {appointment?.doctor?.registrationNo || 'MCI/NMC-Verified'}
+                </p>
               </div>
               <div className="text-right">
                 <p className="font-bold text-slate-400 uppercase text-[10px]">Patient Information</p>
@@ -869,7 +1033,7 @@ export default function ClinicalWorkspaceDrawer({
 
             {/* Rx Symbol & Medication Table */}
             <div className="py-4 space-y-3">
-              <div className="text-2xl font-serif font-black text-[#CAA067]">℞</div>
+              <div className="text-2xl font-serif font-black text-emerald-600">℞</div>
               <div className="overflow-x-auto -mx-2 px-2">
                 <table className="w-full min-w-[460px] text-left text-xs border-collapse">
                   <thead>
@@ -933,6 +1097,10 @@ export default function ClinicalWorkspaceDrawer({
                   type="button"
                   onClick={() => {
                     const el = document.getElementById('prescription-print-area');
+                    const cleanup = () => {
+                      document.getElementById('prescription-print-portal')?.remove();
+                      window.removeEventListener('afterprint', cleanup);
+                    };
                     if (el) {
                       let portal = document.getElementById('prescription-print-portal');
                       if (!portal) {
@@ -941,6 +1109,7 @@ export default function ClinicalWorkspaceDrawer({
                         document.body.appendChild(portal);
                       }
                       portal.innerHTML = `<div class="bg-white text-slate-900 p-4">${el.innerHTML}</div>`;
+                      window.addEventListener('afterprint', cleanup, { once: true });
                     }
                     window.print();
                   }}
@@ -963,19 +1132,58 @@ export default function ClinicalWorkspaceDrawer({
 
       {/* Document High-Resolution Preview Modal */}
       {selectedDoc && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="max-w-4xl w-full max-h-[90vh] bg-[#0E1726] border border-white/20 rounded-3xl p-4 flex flex-col shadow-2xl">
-            <div className="flex items-center justify-between pb-3 border-b border-white/10">
-              <span className="font-bold text-white">{selectedDoc.fileName}</span>
-              <button
-                onClick={() => setSelectedDoc(null)}
-                className="w-8 h-8 rounded-full bg-white/10 text-white flex items-center justify-center"
-              >
-                ✕
-              </button>
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+          onClick={() => setSelectedDoc(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-4xl w-full max-h-[90vh] bg-[#0E1726] border border-white/20 rounded-3xl p-4 flex flex-col shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/10">
+              <span className="font-bold text-white truncate">{selectedDoc.fileName}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={selectedDoc.fileUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors"
+                >
+                  Open / Download ↗
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setSelectedDoc(null)}
+                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
             </div>
             <div className="flex-1 overflow-auto p-4 flex items-center justify-center">
-              <iframe title="Document Preview" src={selectedDoc.fileUrl} className="w-full h-[70vh] rounded-2xl bg-white" />
+              {/\.(png|jpe?g|gif|webp)$/i.test(selectedDoc.fileName || selectedDoc.fileUrl || '') ? (
+                <img
+                  src={selectedDoc.fileUrl}
+                  alt={selectedDoc.fileName}
+                  className="max-w-full max-h-[70vh] rounded-2xl object-contain bg-white"
+                />
+              ) : (
+                <div className="text-center space-y-4 py-10 px-6 bg-white/5 rounded-2xl border border-white/10 max-w-md w-full">
+                  <div className="text-4xl">📄</div>
+                  <div className="text-sm font-bold text-white">{selectedDoc.fileName}</div>
+                  <p className="text-xs text-slate-300">
+                    For security, PDFs and attached documents open directly in a dedicated browser tab.
+                  </p>
+                  <a
+                    href={selectedDoc.fileUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-primary inline-flex items-center gap-2 text-xs px-5 py-2.5"
+                  >
+                    Open Document in New Tab ↗
+                  </a>
+                </div>
+              )}
             </div>
           </div>
         </div>

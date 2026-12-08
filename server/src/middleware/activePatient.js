@@ -9,6 +9,9 @@ const { ApiError } = require('../utils/errors');
 async function requireActivePatient(req, res, next) {
   try {
     const account = req.account;
+    if (!account) {
+      throw new ApiError(401, 'Not authenticated', 'NO_SESSION');
+    }
     if (!account.activePatientId) {
       throw new ApiError(400, 'No active patient selected. Choose a patient profile first.', 'NO_ACTIVE_PATIENT');
     }

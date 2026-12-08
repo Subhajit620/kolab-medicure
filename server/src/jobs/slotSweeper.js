@@ -1,6 +1,5 @@
 const prisma = require('../db/prisma');
-const { broadcastSlotChange } = require('../realtime/io');
-const { audit } = require('../utils/audit');
+const { failAppointment } = require('../routes/appointments');
 
 /**
  * Releases slots whose lock has timed out without a completed payment -
@@ -8,21 +7,35 @@ const { audit } = require('../utils/audit');
  * even if the patient's browser just closes mid-checkout.
  */
 async function sweepExpiredLocks() {
+  const expiredBefore = new Date();
   const stalePending = await prisma.appointment.findMany({
-    where: { status: 'PENDING_PAYMENT', slot: { status: 'LOCKED', lockExpiresAt: { lt: new Date() } } },
-    include: { slot: true },
+    where: { status: 'PENDING_PAYMENT', slot: { status: 'LOCKED', lockExpiresAt: { lt: expiredBefore } } },
+    include: { slot: true, patient: true },
   });
 
   for (const appt of stalePending) {
-    // eslint-disable-next-line no-await-in-loop
-    await prisma.$transaction([
-      prisma.slot.update({ where: { id: appt.slotId }, data: { status: 'AVAILABLE', lockedAt: null, lockExpiresAt: null } }),
-      prisma.appointment.update({ where: { id: appt.id }, data: { status: 'CANCELLED' } }),
-      prisma.payment.updateMany({ where: { appointmentId: appt.id, status: 'CREATED' }, data: { status: 'FAILED' } }),
-    ]);
-    broadcastSlotChange(appt.slot.doctorId, appt.slot.start, { slotId: appt.slotId, status: 'AVAILABLE' });
-    // eslint-disable-next-line no-await-in-loop
-    await audit(null, 'SLOT_LOCK_EXPIRED', { slotId: appt.slotId, appointmentId: appt.id });
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      await failAppointment(appt, { expiredBefore });
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error(`[slotSweeper] failed for appointment ${appt.id}:`, err.message);
+    }
+  }
+
+  // Also release any orphaned LOCKED slots whose lock expired with no active PENDING_PAYMENT appointment.
+  try {
+    await prisma.slot.updateMany({
+      where: {
+        status: 'LOCKED',
+        lockExpiresAt: { lt: expiredBefore },
+        appointments: { none: { status: { in: ['PENDING_PAYMENT', 'CONFIRMED'] } } },
+      },
+      data: { status: 'AVAILABLE', lockedAt: null, lockExpiresAt: null },
+    });
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error('[slotSweeper] orphaned lock cleanup failed:', err.message);
   }
 }
 

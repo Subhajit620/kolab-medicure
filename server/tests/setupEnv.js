@@ -14,6 +14,8 @@ process.env.MOCK_STORAGE = 'true';
 process.env.MOCK_GEN_AI = 'true';
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
 process.env.OTP_RESEND_COOLDOWN_SECONDS = '0';
+process.env.JOIN_CALL_WINDOW_MINUTES_BEFORE = '15';
+process.env.JOIN_CALL_WINDOW_MINUTES_AFTER = '120';
 require('dotenv').config();
 
 // Critical: redirect Prisma at a SEPARATE database for the test run. Without

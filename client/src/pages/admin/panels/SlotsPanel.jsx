@@ -16,7 +16,11 @@ const STATUS_STYLES = {
 };
 
 function todayStr() {
-  return new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
 /** Every slot start time implied by the generator form - pure function so it
@@ -69,16 +73,27 @@ export default function SlotsPanel() {
   const [formError, setFormError] = useState('');
 
   useEffect(() => {
-    api.get('/admin/doctors').then((res) => setDoctors(res.data.doctors));
-  }, []);
+    api.get('/admin/doctors').then((res) => setDoctors(res.data.doctors || [])).catch((err) => toast.error(apiErrorMessage(err)));
+  }, [toast]);
 
-  const loadSlots = (id) => {
+  const loadSlots = (id, signal) => {
     if (!id) { setSlots([]); return; }
     setSlotsLoading(true);
-    api.get('/admin/slots', { params: { doctorId: id } }).then((res) => setSlots(res.data.slots)).finally(() => setSlotsLoading(false));
+    api.get('/admin/slots', { params: { doctorId: id }, signal })
+      .then((res) => setSlots(res.data.slots || []))
+      .catch((err) => {
+        if (err.name !== 'CanceledError' && err.code !== 'ERR_CANCELED') {
+          toast.error(apiErrorMessage(err));
+        }
+      })
+      .finally(() => setSlotsLoading(false));
   };
 
-  useEffect(() => loadSlots(doctorId), [doctorId]);
+  useEffect(() => {
+    const controller = new AbortController();
+    loadSlots(doctorId, controller.signal);
+    return () => controller.abort();
+  }, [doctorId]);
 
   const toggleWeekday = (key) => {
     setWeekdays((prev) => {
@@ -89,12 +104,22 @@ export default function SlotsPanel() {
   };
 
   const plan = useMemo(() => {
-    if (!fromDate || !toDate || weekdays.size === 0 || endHour <= startHour) return [];
+    const sHour = Number(startHour);
+    const eHour = Number(endHour);
+    const dur = Number(duration);
+    if (!fromDate || !toDate || weekdays.size === 0 || !Number.isFinite(sHour) || !Number.isFinite(eHour) || eHour <= sHour || !Number.isFinite(dur) || dur <= 0) {
+      return [];
+    }
+    const hasBreak = useBreak && breakStartHour !== '' && breakEndHour !== '' && Number(breakEndHour) > Number(breakStartHour);
     return buildSlotPlan({
-      fromDate, toDate, weekdays, startHour: Number(startHour), endHour: Number(endHour),
-      durationMin: Number(duration),
-      breakStartHour: useBreak ? Number(breakStartHour) : null,
-      breakEndHour: useBreak ? Number(breakEndHour) : null,
+      fromDate,
+      toDate,
+      weekdays,
+      startHour: sHour,
+      endHour: eHour,
+      durationMin: dur,
+      breakStartHour: hasBreak ? Number(breakStartHour) : null,
+      breakEndHour: hasBreak ? Number(breakEndHour) : null,
       mode,
     });
   }, [fromDate, toDate, weekdays, startHour, endHour, duration, useBreak, breakStartHour, breakEndHour, mode]);
@@ -164,7 +189,7 @@ export default function SlotsPanel() {
   }, [slots]);
 
   return (
-    <div className="grid lg:grid-cols-2 gap-6 items-start">
+    <div className="grid xl:grid-cols-2 gap-6 items-start">
       <div className="card space-y-4">
         <h2 className="font-semibold">Generate availability</h2>
         <select className="input" value={doctorId} onChange={(e) => setDoctorId(e.target.value)}>
@@ -172,7 +197,7 @@ export default function SlotsPanel() {
           {doctors.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
         </select>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="label">From date</label>
             <input className="input" type="date" min={todayStr()} value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
@@ -201,7 +226,7 @@ export default function SlotsPanel() {
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
           <div>
             <label className="label">Start hour</label>
             <input className="input" type="number" min="0" max="23" value={startHour} onChange={(e) => setStartHour(e.target.value)} />
@@ -210,7 +235,7 @@ export default function SlotsPanel() {
             <label className="label">End hour</label>
             <input className="input" type="number" min="1" max="24" value={endHour} onChange={(e) => setEndHour(e.target.value)} />
           </div>
-          <div>
+          <div className="col-span-2 sm:col-span-1">
             <label className="label">Duration</label>
             <select className="input" value={duration} onChange={(e) => setDuration(e.target.value)}>
               {DURATIONS.map((d) => <option key={d} value={d}>{d} min</option>)}

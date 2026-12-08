@@ -46,7 +46,7 @@ export function StaggerItem({ children, className }) {
   const reduced = useReducedMotion();
   if (reduced) return <div className={className}>{children}</div>;
   return (
-    <motion.div className={className} variants={itemVariants} initial="hidden" animate="show">
+    <motion.div className={className} variants={itemVariants}>
       {children}
     </motion.div>
   );

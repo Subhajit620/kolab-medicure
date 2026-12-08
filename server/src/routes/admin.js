@@ -1,15 +1,16 @@
 const express = require('express');
 const prisma = require('../db/prisma');
 const env = require('../config/env');
-const { requireAuth, requireRole } = require('../middleware/auth');
-const { refundPayment } = require('../integrations/payment');
-const { broadcastSlotChange, getIo } = require('../realtime/io');
+const { requireAuth, requireRole, revokedSessionPrefix } = require('../middleware/auth');
+const { broadcastSlotChange, endConsultationRoom, broadcastPatientProfileChange } = require('../realtime/io');
 const { audit } = require('../utils/audit');
 const { ApiError } = require('../utils/errors');
+const { reconcileCancelledRefund, cancellationResponse } = require('../utils/cancelledAppointmentRefund');
 const { computeAge } = require('../utils/age');
 const { serialize } = require('./appointments');
 const { normalizeMobile, isValidMobile } = require('../utils/mobile');
-const { createRoom } = require('../integrations/video');
+const { consultationPath } = require('../utils/consultationAccess');
+const { cancelAppointment } = require('../utils/appointmentTransitions');
 const {
   sendAppointmentConfirmation,
   sendDoctorAppointmentNotification,
@@ -56,10 +57,23 @@ router.get('/doctors', async (req, res, next) => {
 router.post('/doctors', async (req, res, next) => {
   try {
     const {
-      mobile: rawMobile, name, specialityId, fee, rating, languages, experienceYrs, registrationNo, bio, photoUrl,
+      mobile: rawMobile, name, specialityId, fee, clinicFee, rating, languages, experienceYrs, registrationNo, bio, photoUrl, city, state,
     } = req.body || {};
-    if (!name || !specialityId || fee === undefined) {
+    if (!name || !String(name).trim() || !specialityId || fee === undefined || fee === '') {
       throw new ApiError(400, 'name, specialityId and fee are required', 'MISSING_FIELDS');
+    }
+    const parsedFee = Number(fee);
+    const parsedClinicFee = clinicFee === undefined || clinicFee === '' || clinicFee === null ? 0 : Number(clinicFee);
+    const parsedRating = rating === undefined || rating === '' || rating === null ? 4.5 : Number(rating);
+    const parsedExp = experienceYrs === undefined || experienceYrs === '' || experienceYrs === null ? 0 : parseInt(experienceYrs, 10);
+    if (!Number.isFinite(parsedFee) || parsedFee < 0 || !Number.isFinite(parsedClinicFee) || parsedClinicFee < 0) {
+      throw new ApiError(400, 'Fees must be valid non-negative numbers', 'INVALID_FEE');
+    }
+    if (!Number.isFinite(parsedRating) || parsedRating < 0 || parsedRating > 5) {
+      throw new ApiError(400, 'Rating must be between 0 and 5', 'INVALID_RATING');
+    }
+    if (!Number.isFinite(parsedExp) || parsedExp < 0 || parsedExp > 80) {
+      throw new ApiError(400, 'Experience years must be a valid non-negative integer', 'INVALID_EXPERIENCE');
     }
 
     if (!rawMobile || !isValidMobile(rawMobile)) {
@@ -67,41 +81,47 @@ router.post('/doctors', async (req, res, next) => {
     }
 
     const mobile = normalizeMobile(rawMobile);
-    if (mobile === env.reservedAdminMobile) {
+    if (env.reservedAdminMobile && mobile === env.reservedAdminMobile) {
       throw new ApiError(400, 'This number is reserved for the platform admin and cannot be onboarded as a doctor', 'RESERVED_ADMIN_MOBILE');
     }
 
-    let account = await prisma.account.findUnique({ where: { mobile } });
-    if (account) {
-      const existingDoctor = await prisma.doctor.findUnique({ where: { accountId: account.id } });
-      if (existingDoctor) {
-        throw new ApiError(400, 'A doctor profile is already registered with this mobile number', 'DOCTOR_ALREADY_EXISTS');
+    const doctor = await prisma.$transaction(async (tx) => {
+      let account = await tx.account.findUnique({ where: { mobile } });
+      if (account) {
+        const existingDoctor = await tx.doctor.findUnique({ where: { accountId: account.id } });
+        if (existingDoctor) {
+          throw new ApiError(400, 'A doctor profile is already registered with this mobile number', 'DOCTOR_ALREADY_EXISTS');
+        }
+        account = await tx.account.update({
+          where: { id: account.id },
+          data: { role: 'DOCTOR' },
+        });
+      } else {
+        account = await tx.account.create({
+          data: { mobile, role: 'DOCTOR', verified: false },
+        });
       }
-      account = await prisma.account.update({
-        where: { id: account.id },
-        data: { role: 'DOCTOR' },
-      });
-    } else {
-      account = await prisma.account.create({
-        data: { mobile, role: 'DOCTOR', verified: false },
-      });
-    }
 
-    const doctor = await prisma.doctor.create({
-      data: {
-        accountId: account.id,
-        name,
-        specialityId,
-        fee,
-        rating: rating ?? 4.5,
-        languages: languages || [],
-        experienceYrs: experienceYrs || 0,
-        registrationNo: registrationNo || null,
-        bio: bio || null,
-        photoUrl: photoUrl || null,
-      },
-      include: { speciality: true, account: true },
+      return tx.doctor.create({
+        data: {
+          accountId: account.id,
+          name: String(name).trim(),
+          specialityId,
+          fee: parsedFee,
+          clinicFee: parsedClinicFee,
+          rating: parsedRating,
+          languages: Array.isArray(languages) ? languages : [],
+          experienceYrs: parsedExp,
+          registrationNo: registrationNo || null,
+          bio: bio || null,
+          photoUrl: photoUrl || null,
+          city: typeof city === 'string' && city.trim() ? city.trim() : null,
+          state: typeof state === 'string' && state.trim() ? state.trim() : null,
+        },
+        include: { speciality: true, account: true },
+      });
     });
+
     await audit(req.account.id, 'DOCTOR_ONBOARDED', { doctorId: doctor.id, mobile });
     res.status(201).json({ doctor });
   } catch (err) {
@@ -111,19 +131,40 @@ router.post('/doctors', async (req, res, next) => {
 
 router.put('/doctors/:id', async (req, res, next) => {
   try {
-    const { active, fee, clinicFee, experienceYrs, rating, bio, registrationNo, photoUrl, languages, specialityId, name } = req.body || {};
+    const { active, fee, clinicFee, experienceYrs, rating, bio, registrationNo, photoUrl, languages, specialityId, name, city, state } = req.body || {};
     const data = {};
     if (active !== undefined) data.active = Boolean(active);
-    if (fee !== undefined) data.fee = Number(fee);
-    if (clinicFee !== undefined) data.clinicFee = Number(clinicFee);
-    if (experienceYrs !== undefined) data.experienceYrs = parseInt(experienceYrs, 10);
-    if (rating !== undefined) data.rating = Number(rating);
+    if (fee !== undefined) {
+      const n = Number(fee);
+      if (!Number.isFinite(n) || n < 0) throw new ApiError(400, 'Invalid consultation fee', 'INVALID_FEE');
+      data.fee = n;
+    }
+    if (clinicFee !== undefined) {
+      const n = Number(clinicFee);
+      if (!Number.isFinite(n) || n < 0) throw new ApiError(400, 'Invalid clinic fee', 'INVALID_FEE');
+      data.clinicFee = n;
+    }
+    if (experienceYrs !== undefined) {
+      const n = parseInt(experienceYrs, 10);
+      if (!Number.isFinite(n) || n < 0 || n > 80) throw new ApiError(400, 'Invalid experience years', 'INVALID_EXPERIENCE');
+      data.experienceYrs = n;
+    }
+    if (rating !== undefined) {
+      const n = Number(rating);
+      if (!Number.isFinite(n) || n < 0 || n > 5) throw new ApiError(400, 'Rating must be between 0 and 5', 'INVALID_RATING');
+      data.rating = n;
+    }
     if (bio !== undefined) data.bio = bio;
     if (registrationNo !== undefined) data.registrationNo = registrationNo;
     if (photoUrl !== undefined) data.photoUrl = photoUrl;
     if (languages !== undefined) data.languages = Array.isArray(languages) ? languages : [];
     if (specialityId !== undefined) data.specialityId = specialityId;
-    if (name !== undefined) data.name = name;
+    if (name !== undefined) {
+      if (typeof name !== 'string' || !name.trim()) throw new ApiError(400, 'Doctor name cannot be empty', 'INVALID_NAME');
+      data.name = name.trim();
+    }
+    if (city !== undefined) data.city = typeof city === 'string' && city.trim() ? city.trim() : null;
+    if (state !== undefined) data.state = typeof state === 'string' && state.trim() ? state.trim() : null;
 
     const doctor = await prisma.doctor.update({
       where: { id: req.params.id },
@@ -144,6 +185,7 @@ router.delete('/doctors/:id', async (req, res, next) => {
       include: {
         appointments: {
           where: { status: { in: ['CONFIRMED', 'PENDING_PAYMENT'] } },
+          include: { payment: true, slot: true },
         },
         account: true,
       },
@@ -157,6 +199,21 @@ router.delete('/doctors/:id', async (req, res, next) => {
         `Doctor has ${doctor.appointments.length} active or pending appointment(s). Please cancel or complete them first, or confirm force delete.`,
         'DOCTOR_HAS_APPOINTMENTS'
       );
+    }
+
+    // Before deleting active appointments under force=true, cancel them, close
+    // active video rooms, and reconcile any captured Razorpay refunds so patients are never left unpaid.
+    for (const appt of doctor.appointments) {
+      // eslint-disable-next-line no-await-in-loop
+      await cancelAppointment(appt).catch(() => {});
+      endConsultationRoom(appt.id, { completed: false, message: 'This consultation was cancelled.' });
+      if (appt.payment?.status === 'SUCCESS' && appt.payment.gateway === 'razorpay' && Number(appt.payment.amount) > 0) {
+        // eslint-disable-next-line no-await-in-loop
+        const refundStatus = await reconcileCancelledRefund(appt.id);
+        if (refundStatus === 'failed') {
+          throw new ApiError(409, 'A paid appointment refund could not be confirmed. Resolve the refund before deleting this doctor.', 'REFUND_UNRESOLVED');
+        }
+      }
     }
 
     await prisma.$transaction(async (tx) => {
@@ -235,25 +292,38 @@ router.post('/slots/bulk', async (req, res, next) => {
     if (!doctorId || !Array.isArray(slots) || slots.length === 0) {
       throw new ApiError(400, 'doctorId and a non-empty slots array are required', 'MISSING_FIELDS');
     }
+    const parsedSlots = [];
     for (const s of slots) {
-      if (!s.start || !s.end || !['VIDEO', 'IN_CLINIC'].includes(s.mode)) {
+      if (!s?.start || !s?.end || !['VIDEO', 'IN_CLINIC'].includes(s.mode)) {
         throw new ApiError(400, 'Each slot needs a valid start, end and mode', 'INVALID_SLOT');
       }
+      const startDate = new Date(s.start);
+      const endDate = new Date(s.end);
+      if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime()) || endDate <= startDate) {
+        throw new ApiError(400, 'Each slot needs a valid start time before its end time', 'INVALID_SLOT');
+      }
+      parsedSlots.push({ start: startDate, end: endDate, mode: s.mode });
     }
 
-    const starts = slots.map((s) => new Date(s.start));
+    const starts = parsedSlots.map((s) => s.start);
     const existing = await prisma.slot.findMany({
       where: { doctorId, start: { in: starts } },
       select: { start: true, mode: true },
     });
     const existingKeys = new Set(existing.map((e) => `${e.start.toISOString()}|${e.mode}`));
-    const toCreate = slots.filter((s) => !existingKeys.has(`${new Date(s.start).toISOString()}|${s.mode}`));
+    const toCreate = [];
+    for (const s of parsedSlots) {
+      const key = `${s.start.toISOString()}|${s.mode}`;
+      if (existingKeys.has(key)) continue;
+      existingKeys.add(key);
+      toCreate.push(s);
+    }
 
     const created = toCreate.length
       ? await prisma.$transaction(
           toCreate.map((s) =>
             prisma.slot.create({
-              data: { doctorId, start: new Date(s.start), end: new Date(s.end), mode: s.mode },
+              data: { doctorId, start: s.start, end: s.end, mode: s.mode },
             })
           )
         )
@@ -270,8 +340,12 @@ router.delete('/slots/:id', async (req, res, next) => {
   try {
     const slot = await prisma.slot.findUnique({ where: { id: req.params.id } });
     if (!slot) throw new ApiError(404, 'Slot not found', 'NOT_FOUND');
-    if (slot.status !== 'AVAILABLE') throw new ApiError(400, 'Only available slots can be removed', 'SLOT_NOT_AVAILABLE');
-    await prisma.slot.update({ where: { id: slot.id }, data: { status: 'CANCELLED' } });
+    const { count } = await prisma.slot.updateMany({
+      where: { id: slot.id, status: 'AVAILABLE' },
+      data: { status: 'CANCELLED' },
+    });
+    if (!count) throw new ApiError(400, 'Only available slots can be removed', 'SLOT_NOT_AVAILABLE');
+    broadcastSlotChange(slot.doctorId, slot.start, { slotId: slot.id, status: 'CANCELLED' });
     res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -378,17 +452,7 @@ async function createOrFindPatientByAdmin(payload, adminAccountId) {
     },
   });
 
-  try {
-    const io = getIo();
-    if (io) {
-      io.to(`account:${account.id}`).emit('patient:profile-updated', {
-        patientId: patient.id,
-        accountId: account.id,
-      });
-    }
-  } catch (sockErr) {
-    // non-fatal
-  }
+  broadcastPatientProfileChange(account.id, patient.id);
 
   await audit(adminAccountId, 'ADMIN_PATIENT_CREATED', { patientId: patient.id, mobile, city });
   return patient;
@@ -481,7 +545,11 @@ router.put('/patients/:id', async (req, res, next) => {
       data.gender = String(gender).toUpperCase();
     }
     if (dob) {
-      data.dob = new Date(dob);
+      const dobDate = new Date(dob);
+      if (Number.isNaN(dobDate.getTime()) || dobDate.getTime() > Date.now()) {
+        throw new ApiError(400, 'Invalid date of birth', 'INVALID_DOB');
+      }
+      data.dob = dobDate;
     } else if (age !== undefined && age !== '' && !Number.isNaN(Number(age))) {
       const years = Math.max(0, Math.min(120, parseInt(age, 10)));
       const now = new Date();
@@ -499,13 +567,20 @@ router.put('/patients/:id', async (req, res, next) => {
       if (existing.account?.mobile !== mobile) {
         const otherAccount = await prisma.account.findUnique({ where: { mobile } });
         if (otherAccount) {
+          if (otherAccount.role !== 'PATIENT') {
+            throw new ApiError(400, 'Cannot move a patient profile onto a doctor or admin account', 'INVALID_TARGET_ACCOUNT');
+          }
           targetAccountId = otherAccount.id;
           data.accountId = otherAccount.id;
         } else if (existing.account && existing.account.role === 'PATIENT') {
-          await prisma.account.update({
-            where: { id: existing.account.id },
-            data: { mobile, verified: true, acceptedPolicyAt: existing.account.acceptedPolicyAt || new Date() },
-          });
+          const siblingCount = await prisma.patient.count({ where: { accountId: existing.account.id } });
+          // Only update the account's login mobile when this patient is the sole member on the account.
+          if (siblingCount === 1) {
+            await prisma.account.update({
+              where: { id: existing.account.id },
+              data: { mobile, verified: true, acceptedPolicyAt: existing.account.acceptedPolicyAt || new Date() },
+            });
+          }
         }
       }
     }
@@ -515,21 +590,27 @@ router.put('/patients/:id', async (req, res, next) => {
       data,
     });
 
+    if (existing.accountId && existing.accountId !== targetAccountId) {
+      const remaining = await prisma.patient.findMany({
+        where: { accountId: existing.accountId },
+        orderBy: { createdAt: 'asc' },
+      });
+      if (existing.account?.activePatientId === existing.id) {
+        await prisma.account.update({
+          where: { id: existing.accountId },
+          data: { activePatientId: remaining[0]?.id || null },
+        }).catch(() => {});
+      }
+      broadcastPatientProfileChange(existing.accountId, updated.id);
+    }
+
     if (targetAccountId) {
       await prisma.account.update({
         where: { id: targetAccountId },
         data: { activePatientId: updated.id, verified: true },
       }).catch(() => {});
 
-      try {
-        const io = getIo();
-        if (io) {
-          io.to(`account:${targetAccountId}`).emit('patient:profile-updated', {
-            patientId: updated.id,
-            accountId: targetAccountId,
-          });
-        }
-      } catch {}
+      broadcastPatientProfileChange(targetAccountId, updated.id);
     }
 
     await audit(req.account.id, 'ADMIN_PATIENT_UPDATED', { patientId: updated.id });
@@ -548,10 +629,29 @@ router.delete('/patients/:id', async (req, res, next) => {
   try {
     const existing = await prisma.patient.findUnique({
       where: { id: req.params.id },
-      include: { appointments: true, account: true },
+      include: {
+        appointments: { include: { payment: true, slot: true } },
+        account: true,
+      },
     });
     if (!existing) {
       throw new ApiError(404, 'Patient not found', 'PATIENT_NOT_FOUND');
+    }
+
+    // Cancel active appointments and reconcile Razorpay refunds before deleting records
+    for (const appt of existing.appointments) {
+      if (['CONFIRMED', 'PENDING_PAYMENT'].includes(appt.status)) {
+        // eslint-disable-next-line no-await-in-loop
+        await cancelAppointment(appt).catch(() => {});
+        endConsultationRoom(appt.id, { completed: false, message: 'This consultation was cancelled.' });
+        if (appt.payment?.status === 'SUCCESS' && appt.payment.gateway === 'razorpay' && Number(appt.payment.amount) > 0) {
+          // eslint-disable-next-line no-await-in-loop
+          const refundStatus = await reconcileCancelledRefund(appt.id);
+          if (refundStatus === 'failed') {
+            throw new ApiError(409, 'Resolve the patient’s paid appointment refund before deleting this profile.', 'REFUND_UNRESOLVED');
+          }
+        }
+      }
     }
 
     await prisma.$transaction(async (tx) => {
@@ -560,6 +660,17 @@ router.delete('/patients/:id', async (req, res, next) => {
         data: { activePatientId: null },
       });
       await tx.query.deleteMany({ where: { patientId: existing.id } });
+      await tx.config.deleteMany({
+        where: {
+          key: {
+            in: [
+              `patient_extra_${existing.id}`,
+              `patient_readings_${existing.id}`,
+              `patient_docs_${existing.id}`,
+            ],
+          },
+        },
+      });
 
       const apptIds = existing.appointments.map((a) => a.id);
       const slotIds = existing.appointments.map((a) => a.slotId).filter(Boolean);
@@ -573,7 +684,7 @@ router.delete('/patients/:id', async (req, res, next) => {
       }
       if (slotIds.length > 0) {
         await tx.slot.updateMany({
-          where: { id: { in: slotIds }, status: 'BOOKED' },
+          where: { id: { in: slotIds }, status: { in: ['BOOKED', 'LOCKED'] } },
           data: { status: 'AVAILABLE', lockedAt: null, lockExpiresAt: null },
         });
       }
@@ -638,6 +749,9 @@ router.post('/appointments/book', async (req, res, next) => {
     if (!doctor) {
       throw new ApiError(404, 'Doctor not found', 'DOCTOR_NOT_FOUND');
     }
+    if (!doctor.active) {
+      throw new ApiError(400, 'This doctor is inactive and cannot be booked', 'DOCTOR_INACTIVE');
+    }
 
     // 1. Resolve Patient (existing patientId or create inline newPatient)
     let patient = null;
@@ -653,107 +767,108 @@ router.post('/appointments/book', async (req, res, next) => {
       throw new ApiError(400, 'Please select an existing patient or provide new patient details', 'MISSING_PATIENT');
     }
 
-    // 2. Resolve or Create Slot (either scheduled slotId or instantNow slot)
-    let slot = null;
-    if (instantNow) {
-      const start = new Date();
-      const end = new Date(start.getTime() + 30 * 60 * 1000);
-      slot = await prisma.slot.create({
-        data: {
-          doctorId: doctor.id,
-          start,
-          end,
-          mode,
-          status: 'BOOKED',
-        },
-      });
-    } else if (slotId) {
-      slot = await prisma.slot.findUnique({ where: { id: String(slotId) } });
-      if (!slot || slot.doctorId !== doctor.id) {
-        throw new ApiError(404, 'Selected slot not found for this doctor', 'SLOT_NOT_FOUND');
-      }
-      if (slot.status !== 'AVAILABLE') {
-        throw new ApiError(409, 'This slot is already booked. Please choose another slot or use Instant Consultation.', 'SLOT_UNAVAILABLE');
-      }
-      slot = await prisma.slot.update({
-        where: { id: slot.id },
-        data: { status: 'BOOKED', lockedAt: null, lockExpiresAt: null },
-      });
-    } else {
+    if (!instantNow && !slotId) {
       throw new ApiError(400, 'Please select a time slot or choose Instant Consultation Now', 'MISSING_SLOT');
     }
 
-    // 3. Create Confirmed Appointment
-    const priorVisit = await prisma.appointment.findFirst({
-      where: { patientId: patient.id, doctorId: doctor.id, status: { not: 'CANCELLED' } },
-    });
-
-    let appointment = await prisma.appointment.create({
-      data: {
-        patientId: patient.id,
-        doctorId: doctor.id,
-        slotId: slot.id,
-        mode,
-        status: 'CONFIRMED',
-        symptoms: symptoms ? String(symptoms).trim() : 'Booked by Admin',
-        category: category || doctor.speciality?.name || null,
-        isFollowUp: !!priorVisit,
-      },
-    });
-
-    // 4. Record Payment (Admin / Complimentary / Collected)
-    const feeAmount = mode === 'VIDEO' ? Number(doctor.fee || 0) : Number(doctor.clinicFee || 0);
-    await prisma.payment.upsert({
-      where: { appointmentId: appointment.id },
-      create: {
-        appointmentId: appointment.id,
-        originalAmount: feeAmount,
-        amount: feeAmount,
-        status: 'SUCCESS',
-        gateway: 'admin',
-        gatewayPaymentId: `admin_${Date.now()}`,
-      },
-      update: {
-        status: 'SUCCESS',
-      },
-    });
-
-    // 5. Create Video Room if VIDEO mode
-    let videoLink = null;
-    if (mode === 'VIDEO') {
-      try {
-        const room = await createRoom(appointment.id, slot.start);
-        videoLink = room?.url || `/consultation/${appointment.id}`;
-        appointment = await prisma.appointment.update({
-          where: { id: appointment.id },
-          data: {
-            videoLink,
-            videoRoomName: room?.name || room?.meetingId || `tuskmed-${appointment.id.slice(0, 8)}`,
-          },
-        });
-      } catch {
-        videoLink = `/consultation/${appointment.id}`;
-        appointment = await prisma.appointment.update({
-          where: { id: appointment.id },
-          data: {
-            videoLink,
-            videoRoomName: `tuskmed-${appointment.id.slice(0, 8)}`,
-          },
-        });
+    if (!instantNow) {
+      const candidateSlot = await prisma.slot.findUnique({ where: { id: String(slotId) } });
+      if (!candidateSlot || candidateSlot.doctorId !== doctor.id) {
+        throw new ApiError(404, 'Selected slot not found for this doctor', 'SLOT_NOT_FOUND');
+      }
+      if (candidateSlot.mode !== mode) {
+        throw new ApiError(400, 'Selected slot mode does not match requested consultation mode', 'MODE_MISMATCH');
+      }
+      if (new Date(candidateSlot.start).getTime() <= Date.now()) {
+        throw new ApiError(400, 'Selected slot is in the past', 'SLOT_PAST');
+      }
+      const blocked = await prisma.blockedPeriod.findFirst({
+        where: {
+          doctorId: doctor.id,
+          startDate: { lte: candidateSlot.start },
+          endDate: { gte: candidateSlot.start },
+          OR: [{ mode: 'BOTH' }, { mode }],
+        },
+      });
+      if (blocked) {
+        throw new ApiError(409, 'This doctor has blocked the selected date', 'DATE_BLOCKED');
       }
     }
 
-    const fullAppt = await prisma.appointment.findUnique({
-      where: { id: appointment.id },
-      include: {
-        doctor: { include: { speciality: true } },
-        slot: true,
-        patient: { include: { account: true } },
-        payment: { include: { promo: true } },
-        prescription: true,
-        report: true,
-        documents: true,
-      },
+    // 2-4. Atomically reserve slot, create confirmed appointment, payment, and videoLink
+    const feeAmount = mode === 'VIDEO' ? Number(doctor.fee || 0) : Number(doctor.clinicFee || 0);
+    const { slot, fullAppt } = await prisma.$transaction(async (tx) => {
+      let bookedSlot;
+      if (instantNow) {
+        const start = new Date();
+        const end = new Date(start.getTime() + 30 * 60 * 1000);
+        bookedSlot = await tx.slot.create({
+          data: {
+            doctorId: doctor.id,
+            start,
+            end,
+            mode,
+            status: 'BOOKED',
+          },
+        });
+      } else {
+        const { count } = await tx.slot.updateMany({
+          where: { id: String(slotId), doctorId: doctor.id, status: 'AVAILABLE' },
+          data: { status: 'BOOKED', lockedAt: null, lockExpiresAt: null },
+        });
+        if (!count) {
+          throw new ApiError(409, 'This slot is already booked. Please choose another slot or use Instant Consultation.', 'SLOT_UNAVAILABLE');
+        }
+        bookedSlot = await tx.slot.findUniqueOrThrow({ where: { id: String(slotId) } });
+      }
+
+      const priorVisit = await tx.appointment.findFirst({
+        where: { patientId: patient.id, doctorId: doctor.id, status: { not: 'CANCELLED' } },
+      });
+
+      let createdAppt = await tx.appointment.create({
+        data: {
+          patientId: patient.id,
+          doctorId: doctor.id,
+          slotId: bookedSlot.id,
+          mode,
+          status: 'CONFIRMED',
+          symptoms: symptoms ? String(symptoms).trim() : 'Booked by Admin',
+          category: category || doctor.speciality?.name || null,
+          isFollowUp: !!priorVisit,
+          payment: {
+            create: {
+              originalAmount: feeAmount,
+              amount: feeAmount,
+              status: 'SUCCESS',
+              gateway: 'admin',
+              gatewayPaymentId: `admin_${Date.now()}`,
+            },
+          },
+        },
+      });
+
+      if (mode === 'VIDEO') {
+        createdAppt = await tx.appointment.update({
+          where: { id: createdAppt.id },
+          data: { videoLink: consultationPath(createdAppt.id) },
+        });
+      }
+
+      const loaded = await tx.appointment.findUniqueOrThrow({
+        where: { id: createdAppt.id },
+        include: {
+          doctor: { include: { speciality: true } },
+          slot: true,
+          patient: { include: { account: true } },
+          payment: { include: { promo: true } },
+          prescription: true,
+          report: true,
+          documents: true,
+        },
+      });
+
+      return { slot: bookedSlot, fullAppt: loaded };
     });
 
     // 6. Send In-App Message Box & WhatsApp Notifications to Patient and Doctor
@@ -826,6 +941,10 @@ router.post('/appointments/book', async (req, res, next) => {
 // (which also releases its slot and refunds the payment); this endpoint is
 // purely for clearing old history, not for cancelling something in-flight.
 const DELETABLE_STATUSES = ['COMPLETED', 'CANCELLED', 'NO_SHOW'];
+const UNRESOLVED_REFUND = {
+  status: 'CANCELLED',
+  payment: { is: { status: 'SUCCESS', gateway: 'razorpay', gatewayPaymentId: { not: null }, amount: { gt: 0 } } },
+};
 
 /** Deletes an appointment and every record that references it, in FK order. */
 async function deleteAppointmentCascade(appointmentId) {
@@ -839,11 +958,18 @@ async function deleteAppointmentCascade(appointmentId) {
   ]);
 }
 
+const ALL_APPOINTMENT_STATUSES = ['PENDING_PAYMENT', 'CONFIRMED', 'CANCELLED', 'COMPLETED', 'NO_SHOW'];
+
 router.get('/appointments', async (req, res, next) => {
   try {
     const { status, hasPrescription } = req.query;
     const where = {};
-    if (status) where.status = String(status);
+    if (status) {
+      if (!ALL_APPOINTMENT_STATUSES.includes(String(status))) {
+        throw new ApiError(400, 'Invalid appointment status filter', 'INVALID_STATUS');
+      }
+      where.status = String(status);
+    }
     if (hasPrescription === 'true') where.prescription = { isNot: null };
 
     const appts = await prisma.appointment.findMany({
@@ -894,7 +1020,6 @@ router.get('/prescriptions', async (req, res, next) => {
         notes: p.notes,
         fileUrl: p.fileUrl,
         createdAt: p.createdAt,
-        updatedAt: p.updatedAt,
         doctor: appt?.doctor || null,
         patient: appt?.patient || null,
         slot: appt?.slot || null,
@@ -942,18 +1067,14 @@ router.post('/appointments/:id/cancel', async (req, res, next) => {
     const appt = await prisma.appointment.findUnique({ where: { id: req.params.id }, include: { payment: true, slot: true } });
     if (!appt) throw new ApiError(404, 'Appointment not found', 'NOT_FOUND');
 
-    await prisma.$transaction([
-      prisma.appointment.update({ where: { id: appt.id }, data: { status: 'CANCELLED' } }),
-      prisma.slot.update({ where: { id: appt.slotId }, data: { status: 'AVAILABLE', lockedAt: null, lockExpiresAt: null } }),
-    ]);
-
-    if (appt.payment?.status === 'SUCCESS' && appt.payment.gatewayPaymentId) {
-      await refundPayment(appt.payment.gatewayPaymentId, { amountInPaise: Math.round(Number(appt.payment.amount) * 100) });
-      await prisma.payment.update({ where: { appointmentId: appt.id }, data: { status: 'REFUNDED' } });
+    if (appt.status !== 'CANCELLED') {
+      await cancelAppointment(appt);
+      endConsultationRoom(appt.id, { completed: false, message: 'This consultation was cancelled.' });
+      broadcastSlotChange(appt.doctorId, appt.slot.start, { slotId: appt.slotId, status: 'AVAILABLE' });
+      await audit(req.account.id, 'APPOINTMENT_CANCELLED_BY_ADMIN', { appointmentId: appt.id });
     }
-    broadcastSlotChange(appt.doctorId, appt.slot.start, { slotId: appt.slotId, status: 'AVAILABLE' });
-    await audit(req.account.id, 'APPOINTMENT_CANCELLED_BY_ADMIN', { appointmentId: appt.id });
-    res.json({ ok: true });
+    const refundStatus = await reconcileCancelledRefund(appt.id);
+    res.json(cancellationResponse(refundStatus));
   } catch (err) {
     next(err);
   }
@@ -962,46 +1083,83 @@ router.post('/appointments/:id/cancel', async (req, res, next) => {
 /** Permanently remove one past appointment's history (and its report/prescription/documents/messages/payment). */
 router.delete('/appointments/:id', async (req, res, next) => {
   try {
-    const appt = await prisma.appointment.findUnique({ where: { id: req.params.id }, include: { slot: true } });
-    if (!appt) throw new ApiError(404, 'Appointment not found', 'NOT_FOUND');
-    if (!DELETABLE_STATUSES.includes(appt.status)) {
-      throw new ApiError(
-        400,
-        'Only completed, cancelled or no-show appointments can be permanently removed - cancel an active one first',
-        'NOT_DELETABLE'
-      );
-    }
+    const deletedMeta = await prisma.$transaction(async (tx) => {
+      const appt = await tx.appointment.findUnique({ where: { id: req.params.id }, include: { slot: true } });
+      if (!appt) throw new ApiError(404, 'Appointment not found', 'NOT_FOUND');
+      if (!DELETABLE_STATUSES.includes(appt.status)) {
+        throw new ApiError(
+          400,
+          'Only completed, cancelled or no-show appointments can be permanently removed - cancel an active one first',
+          'NOT_DELETABLE'
+        );
+      }
+      const unresolved = await tx.appointment.findFirst({
+        where: { id: appt.id, ...UNRESOLVED_REFUND },
+        select: { id: true },
+      });
+      if (unresolved) throw new ApiError(409, 'Resolve the refund before deleting this appointment', 'REFUND_UNRESOLVED');
 
-    // Capture identifying details in the audit trail before the row (and
-    // its joins) are gone for good.
-    await audit(req.account.id, 'APPOINTMENT_HISTORY_DELETED', {
-      appointmentId: appt.id,
-      patientId: appt.patientId,
-      doctorId: appt.doctorId,
-      slotStart: appt.slot.start,
-      status: appt.status,
+      await tx.message.deleteMany({ where: { appointmentId: appt.id } });
+      await tx.document.deleteMany({ where: { appointmentId: appt.id } });
+      await tx.report.deleteMany({ where: { appointmentId: appt.id } });
+      await tx.prescription.deleteMany({ where: { appointmentId: appt.id } });
+      await tx.payment.deleteMany({ where: { appointmentId: appt.id } });
+      await tx.appointment.delete({ where: { id: appt.id } });
+
+      return {
+        appointmentId: appt.id,
+        patientId: appt.patientId,
+        doctorId: appt.doctorId,
+        slotStart: appt.slot?.start,
+        status: appt.status,
+      };
     });
 
-    await deleteAppointmentCascade(appt.id);
+    await audit(req.account.id, 'APPOINTMENT_HISTORY_DELETED', deletedMeta);
     res.json({ ok: true });
   } catch (err) {
     next(err);
   }
 });
 
-/** Bulk-clear every past appointment already in a terminal state - a full history wipe, not a cancellation. */
+/** Bulk-clear past appointments already in a terminal state (optionally scoped to a single deletable status). */
 router.post('/appointments/clear-history', async (req, res, next) => {
   try {
+    const requestedStatus = req.body?.status ? String(req.body.status).toUpperCase() : null;
+    if (requestedStatus && !DELETABLE_STATUSES.includes(requestedStatus)) {
+      throw new ApiError(
+        400,
+        'Only completed, cancelled or no-show appointment history can be cleared',
+        'NOT_DELETABLE'
+      );
+    }
+    const statusFilter = requestedStatus ? requestedStatus : { in: DELETABLE_STATUSES };
+
     const stale = await prisma.appointment.findMany({
-      where: { status: { in: DELETABLE_STATUSES }, slot: { start: { lt: new Date() } } },
+      where: { status: statusFilter, slot: { start: { lt: new Date() } }, NOT: UNRESOLVED_REFUND },
       select: { id: true },
     });
+    let deletedCount = 0;
     for (const { id } of stale) {
       // eslint-disable-next-line no-await-in-loop
-      await deleteAppointmentCascade(id);
+      const removed = await prisma.$transaction(async (tx) => {
+        const eligible = await tx.appointment.findFirst({
+          where: { id, status: statusFilter, NOT: UNRESOLVED_REFUND },
+          select: { id: true },
+        });
+        if (!eligible) return false;
+        await tx.message.deleteMany({ where: { appointmentId: id } });
+        await tx.document.deleteMany({ where: { appointmentId: id } });
+        await tx.report.deleteMany({ where: { appointmentId: id } });
+        await tx.prescription.deleteMany({ where: { appointmentId: id } });
+        await tx.payment.deleteMany({ where: { appointmentId: id } });
+        await tx.appointment.delete({ where: { id } });
+        return true;
+      });
+      if (removed) deletedCount += 1;
     }
-    await audit(req.account.id, 'APPOINTMENT_HISTORY_BULK_CLEARED', { count: stale.length });
-    res.json({ ok: true, deletedCount: stale.length });
+    await audit(req.account.id, 'APPOINTMENT_HISTORY_BULK_CLEARED', { count: deletedCount, status: requestedStatus || 'ALL' });
+    res.json({ ok: true, deletedCount });
   } catch (err) {
     next(err);
   }
@@ -1030,14 +1188,36 @@ router.get('/promo-codes', async (req, res, next) => {
   }
 });
 
+function parsePromoExpiry(expiry) {
+  if (typeof expiry === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(expiry.trim())) {
+    return new Date(`${expiry.trim()}T23:59:59.999+05:30`);
+  }
+  return new Date(expiry);
+}
+
 router.post('/promo-codes', async (req, res, next) => {
   try {
     const { code, discountPct, expiry, maxUses } = req.body || {};
-    if (!code || discountPct === undefined || !expiry) {
+    if (typeof code !== 'string' || !code.trim() || discountPct === undefined || !expiry) {
       throw new ApiError(400, 'code, discountPct and expiry are required', 'MISSING_FIELDS');
     }
+    const pct = parseInt(discountPct, 10);
+    if (!Number.isInteger(pct) || pct < 1 || pct > 100) {
+      throw new ApiError(400, 'discountPct must be an integer between 1 and 100', 'INVALID_DISCOUNT');
+    }
+    const expiryDate = parsePromoExpiry(expiry);
+    if (Number.isNaN(expiryDate.getTime())) {
+      throw new ApiError(400, 'Invalid expiry date', 'INVALID_EXPIRY');
+    }
+    let parsedMaxUses = null;
+    if (maxUses !== undefined && maxUses !== null && maxUses !== '') {
+      parsedMaxUses = parseInt(maxUses, 10);
+      if (!Number.isInteger(parsedMaxUses) || parsedMaxUses < 1) {
+        throw new ApiError(400, 'maxUses must be a positive integer', 'INVALID_MAX_USES');
+      }
+    }
     const promo = await prisma.promoCode.create({
-      data: { code: code.trim().toUpperCase(), discountPct, expiry: new Date(expiry), maxUses: maxUses ?? null },
+      data: { code: code.trim().toUpperCase(), discountPct: pct, expiry: expiryDate, maxUses: parsedMaxUses },
     });
     res.status(201).json({ promoCode: promo });
   } catch (err) {
@@ -1047,9 +1227,36 @@ router.post('/promo-codes', async (req, res, next) => {
 
 router.put('/promo-codes/:id', async (req, res, next) => {
   try {
-    const data = { ...req.body };
-    if (data.expiry) data.expiry = new Date(data.expiry);
-    if (data.code) data.code = data.code.trim().toUpperCase();
+    const { code, discountPct, expiry, maxUses, active } = req.body || {};
+    const data = {};
+    if (code !== undefined) {
+      if (typeof code !== 'string' || !code.trim()) throw new ApiError(400, 'Invalid promo code', 'INVALID_CODE');
+      data.code = code.trim().toUpperCase();
+    }
+    if (discountPct !== undefined) {
+      const pct = parseInt(discountPct, 10);
+      if (!Number.isInteger(pct) || pct < 1 || pct > 100) {
+        throw new ApiError(400, 'discountPct must be an integer between 1 and 100', 'INVALID_DISCOUNT');
+      }
+      data.discountPct = pct;
+    }
+    if (expiry !== undefined) {
+      const expiryDate = parsePromoExpiry(expiry);
+      if (Number.isNaN(expiryDate.getTime())) throw new ApiError(400, 'Invalid expiry date', 'INVALID_EXPIRY');
+      data.expiry = expiryDate;
+    }
+    if (maxUses !== undefined) {
+      if (maxUses === null || maxUses === '') {
+        data.maxUses = null;
+      } else {
+        const parsed = parseInt(maxUses, 10);
+        if (!Number.isInteger(parsed) || parsed < 1) {
+          throw new ApiError(400, 'maxUses must be a positive integer', 'INVALID_MAX_USES');
+        }
+        data.maxUses = parsed;
+      }
+    }
+    if (active !== undefined) data.active = Boolean(active);
     const promo = await prisma.promoCode.update({ where: { id: req.params.id }, data });
     res.json({ promoCode: promo });
   } catch (err) {
@@ -1101,7 +1308,11 @@ router.get('/queries', async (req, res, next) => {
 router.post('/queries/:id/reassign', async (req, res, next) => {
   try {
     const { specialityId } = req.body || {};
-    if (!specialityId) throw new ApiError(400, 'specialityId is required', 'MISSING_FIELDS');
+    if (typeof specialityId !== 'string' || !specialityId.trim()) {
+      throw new ApiError(400, 'specialityId is required', 'MISSING_FIELDS');
+    }
+    const spec = await prisma.speciality.findUnique({ where: { id: specialityId } });
+    if (!spec) throw new ApiError(404, 'Speciality not found', 'SPECIALITY_NOT_FOUND');
     const query = await prisma.query.update({ where: { id: req.params.id }, data: { matchedSpecialityId: specialityId } });
     res.json({ query });
   } catch (err) {
@@ -1109,10 +1320,20 @@ router.post('/queries/:id/reassign', async (req, res, next) => {
   }
 });
 
+const RESERVED_CONFIG_PREFIXES = [revokedSessionPrefix, 'patient_extra_', 'patient_readings_', 'patient_docs_'];
+
+function isReservedConfigKey(key) {
+  return RESERVED_CONFIG_PREFIXES.some((prefix) => String(key || '').startsWith(prefix));
+}
+
 // ---- Platform config (fees, policies, OTP settings) ----
 router.get('/config', async (req, res, next) => {
   try {
-    const rows = await prisma.config.findMany();
+    const rows = await prisma.config.findMany({
+      where: {
+        AND: RESERVED_CONFIG_PREFIXES.map((prefix) => ({ key: { not: { startsWith: prefix } } })),
+      },
+    });
     res.json({ config: Object.fromEntries(rows.map((r) => [r.key, r.value])) });
   } catch (err) {
     next(err);
@@ -1121,7 +1342,13 @@ router.get('/config', async (req, res, next) => {
 
 router.put('/config/:key', async (req, res, next) => {
   try {
+    if (isReservedConfigKey(req.params.key)) {
+      throw new ApiError(403, 'This setting is reserved', 'FORBIDDEN');
+    }
     const { value } = req.body || {};
+    if (value === undefined) {
+      throw new ApiError(400, 'value is required', 'MISSING_VALUE');
+    }
     const row = await prisma.config.upsert({
       where: { key: req.params.key },
       update: { value },

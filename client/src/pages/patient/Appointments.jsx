@@ -2,16 +2,17 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
+import { PatientIcon, getInitials } from './PatientIcons';
 
 const READINESS_NOTES = [
   'Supported browsers: Chrome, Safari, Firefox, and Edge.',
-  'Please allow camera and microphone access when prompted.',
-  'A stable internet connection gives the best call quality.',
-  'Stay logged in to TuskMed for the duration of your consultation.',
+  'Allow camera and microphone access when prompted.',
+  'Use a stable internet connection for smooth video quality.',
+  'Stay signed in for the duration of your consultation.',
 ];
 
 const JOIN_WINDOW_MINUTES_BEFORE = 15;
-const JOIN_WINDOW_MINUTES_AFTER = 120; // 2 hours
+const JOIN_WINDOW_MINUTES_AFTER = 120;
 
 function AppointmentCard({ appt }) {
   const start = new Date(appt.slot.start);
@@ -24,49 +25,64 @@ function AppointmentCard({ appt }) {
   const isCompleted = appt.status === 'COMPLETED' || appt.status === 'CANCELLED';
 
   return (
-    <div className="card space-y-2">
-      <div className="flex items-center justify-between">
-        <div>
-          <div className="font-semibold">{appt.doctor.name}</div>
-          <div className="text-sm text-brand-600">{appt.doctor.speciality}</div>
+    <article className="card !p-5 space-y-3.5">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-teal-50 border border-teal-100 text-xs font-semibold text-teal-800">
+            {getInitials(appt.doctor?.name, 'DR')}
+          </div>
+          <div className="min-w-0">
+            <h3 className="truncate font-semibold text-slate-900">{appt.doctor?.name}</h3>
+            <p className="truncate text-xs font-medium text-teal-700">{appt.doctor?.speciality}</p>
+          </div>
         </div>
-        <span className={`badge ${appt.status === 'CONFIRMED' ? 'bg-green-50 text-green-700' : appt.status === 'COMPLETED' ? 'bg-slate-100 text-slate-600' : 'bg-amber-50 text-amber-700'}`}>
+        <span
+          className={`rounded-md border px-2 py-0.5 text-[11px] font-medium shrink-0 ${
+            appt.status === 'CONFIRMED'
+              ? 'bg-teal-50 text-teal-800 border-teal-200/80'
+              : appt.status === 'COMPLETED'
+              ? 'bg-slate-100 text-slate-700 border-slate-200'
+              : 'bg-amber-50 text-amber-800 border-amber-200/80'
+          }`}
+        >
           {appt.status}
         </span>
       </div>
-      <div className="text-sm text-slate-500">
-        {start.toLocaleString()} &middot; {appt.mode === 'VIDEO' ? 'Video' : 'In-clinic'} &middot; for {appt.patient.name}
-      </div>
+
+      <p className="text-xs text-slate-500 tabular-nums">
+        {start.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })} ·{' '}
+        {appt.mode === 'VIDEO' ? 'Video consultation' : 'In-clinic visit'} · {appt.patient?.name}
+      </p>
 
       {!isCompleted && appt.mode === 'VIDEO' && appt.status === 'CONFIRMED' && (
-        <div className="pt-1">
+        <div>
           {isExpired ? (
-            <span className="badge bg-slate-100 text-slate-500 text-xs py-1.5 px-3">
-              Meeting Time Over (2h limit)
+            <span className="inline-block rounded bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-500">
+              Meeting window ended
             </span>
           ) : (
-            <Link
-              to={`/consultation/${appt.id}`}
-              className={`btn-primary text-xs py-2 px-4 inline-flex items-center gap-2 ${canJoin ? 'bg-emerald-600 hover:bg-emerald-700 animate-pulse' : ''}`}
-            >
-              <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-75" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-white" />
-              </span>
-              {canJoin ? '🎥 Join Video Call Now' : '🎥 Join Video Call (Pre-Check)'}
+            <Link to={`/consultation/${appt.id}`} className="btn-primary !py-2 !px-3.5 text-xs">
+              <PatientIcon name="video" className="h-3.5 w-3.5" />
+              <span>{canJoin ? 'Join video call' : 'Join video call (pre-check)'}</span>
             </Link>
           )}
         </div>
       )}
 
-      <div className="flex gap-3 text-sm pt-1">
-        <Link to={`/patient/appointments/${appt.id}`} className="text-brand-600 font-medium">View details</Link>
-        <Link to={`/patient/appointments/${appt.id}/messages`} className="text-brand-600 font-medium">Messages</Link>
+      <div className="flex flex-wrap gap-4 border-t border-slate-100 pt-3 text-xs font-medium">
+        <Link to={`/patient/appointments/${appt.id}`} className="text-teal-700 hover:underline">
+          View details
+        </Link>
+        <Link to={`/patient/messages/${appt.id}`} className="text-teal-700 hover:underline">
+          Messages
+        </Link>
         {isPast && (appt.report || appt.prescription) && (
-          <Link to={`/patient/appointments/${appt.id}`} className="text-brand-600 font-medium">Report & Prescription</Link>
+          <Link to={`/patient/appointments/${appt.id}`} className="text-teal-700 hover:underline">
+            Report &amp; prescription
+          </Link>
         )}
       </div>
-    </div>
+    </article>
   );
 }
 
@@ -86,8 +102,8 @@ export default function Appointments() {
       api.get('/appointments/mine', { params: { scope: 'past' } }),
     ])
       .then(([u, p]) => {
-        setUpcoming(u.data.appointments);
-        setPast(p.data.appointments);
+        setUpcoming(u.data.appointments || []);
+        setPast(p.data.appointments || []);
       })
       .catch(() => {
         setUpcoming([]);
@@ -96,53 +112,66 @@ export default function Appointments() {
       .finally(() => setLoading(false));
   }, [activePatient]);
 
-  if (loading) return <p className="text-slate-400">Loading appointments...</p>;
+  if (loading) return <div className="card text-sm text-slate-500">Loading appointments…</div>;
 
-  const isEmpty = upcoming.length === 0 && past.length === 0;
-
-  if (isEmpty) {
+  if (upcoming.length === 0 && past.length === 0) {
     return (
-      <div className="card text-center py-12 space-y-3">
-        <div className="mx-auto h-14 w-14 rounded-full bg-brand-50 text-brand-600 flex items-center justify-center">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="h-7 w-7" aria-hidden="true">
-            <path d="M7 3v3M17 3v3M4 8h16M5 6h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z" />
-          </svg>
+      <div className="card text-center py-14 space-y-3">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-teal-50 text-teal-700 border border-teal-100">
+          <PatientIcon name="calendar" className="h-6 w-6" />
         </div>
-        <h2 className="text-lg font-semibold">No appointments yet</h2>
-        <p className="text-slate-500 text-sm">Book your first consultation to see it here.</p>
-        <Link to="/patient/book" className="btn-primary inline-flex">Book an appointment</Link>
+        <h2 className="text-base font-semibold text-slate-900">No appointments yet</h2>
+        <p className="text-slate-500 text-xs">Book your first consultation to see it listed here.</p>
+        <Link to="/patient/book" className="btn-primary inline-flex text-xs">
+          Book an appointment
+        </Link>
       </div>
     );
   }
 
   return (
-    <div className="space-y-8">
-      <h1 className="text-2xl font-bold">My Booked Appointments</h1>
+    <div className="space-y-6">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Appointments</h1>
+          <p className="mt-1 text-sm text-slate-500">Manage upcoming consultations and past visit history.</p>
+        </div>
+        <Link to="/patient/book" className="btn-primary">
+          <PatientIcon name="plus" className="h-4 w-4" />
+          <span>Book appointment</span>
+        </Link>
+      </header>
 
-      <div className="card bg-slate-50 border-dashed">
-        <h3 className="font-semibold text-sm mb-2">Before you join a video call</h3>
-        <ul className="text-sm text-slate-600 list-disc pl-5 space-y-1">
-          {READINESS_NOTES.map((n) => <li key={n}>{n}</li>)}
+      <div className="rounded-xl border border-slate-200/85 bg-slate-50/70 p-4">
+        <h2 className="text-xs font-semibold text-slate-800 mb-1.5">Before you join a video consultation</h2>
+        <ul className="text-xs text-slate-600 list-disc pl-5 space-y-1">
+          {READINESS_NOTES.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
         </ul>
       </div>
 
-      <div>
-        <h2 className="text-lg font-semibold mb-3">Upcoming</h2>
+      <section className="space-y-3">
+        <h2 className="text-base font-semibold text-slate-900">Upcoming ({upcoming.length})</h2>
         {upcoming.length === 0 ? (
-          <p className="text-sm text-slate-400">No upcoming appointments.</p>
+          <p className="text-sm text-slate-500">No upcoming appointments scheduled.</p>
         ) : (
-          <div className="grid sm:grid-cols-2 gap-4">{upcoming.map((a) => <AppointmentCard key={a.id} appt={a} />)}</div>
+          <div className="grid sm:grid-cols-2 gap-4">
+            {upcoming.map((a) => <AppointmentCard key={a.id} appt={a} />)}
+          </div>
         )}
-      </div>
+      </section>
 
-      <div>
-        <h2 className="text-lg font-semibold mb-3">Past</h2>
+      <section className="space-y-3">
+        <h2 className="text-base font-semibold text-slate-900">Past ({past.length})</h2>
         {past.length === 0 ? (
-          <p className="text-sm text-slate-400">No past appointments.</p>
+          <p className="text-sm text-slate-500">No past appointments yet.</p>
         ) : (
-          <div className="grid sm:grid-cols-2 gap-4">{past.map((a) => <AppointmentCard key={a.id} appt={a} />)}</div>
+          <div className="grid sm:grid-cols-2 gap-4">
+            {past.map((a) => <AppointmentCard key={a.id} appt={a} />)}
+          </div>
         )}
-      </div>
+      </section>
     </div>
   );
 }

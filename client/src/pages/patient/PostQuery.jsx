@@ -1,16 +1,55 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import api, { apiErrorMessage } from '../../api/client';
-import { AnimatePresence, motion } from '../../components/motion';
+import { useAuth } from '../../context/AuthContext';
+import { PatientIcon, getInitials } from './PatientIcons';
 
 const MAX_LEN = 500;
 
+const QUICK_CONCERNS = [
+  'Persistent fever & body ache for 2 days',
+  'Itchy skin rash or allergic reaction',
+  'Acid reflux & stomach discomfort after meals',
+  'Frequent migraine headaches & eye strain',
+  'Chest tightness or blood pressure check',
+  'Child cough, cold, or pediatric advice',
+];
+
 export default function PostQuery() {
-  const [description, setDescription] = useState('');
+  const navigate = useNavigate();
+  const { activePatient } = useAuth();
+  const [description, setDescription] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem('tuskmed_draft_query') || '';
+      if (saved) sessionStorage.removeItem('tuskmed_draft_query');
+      return saved;
+    } catch {
+      return '';
+    }
+  });
   const [category, setCategory] = useState('');
   const [file, setFile] = useState(null);
   const [result, setResult] = useState(null);
+  const [pastQueries, setPastQueries] = useState([]);
+  const [loadingHistory, setLoadingHistory] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const loadPastQueries = async () => {
+    setLoadingHistory(true);
+    try {
+      const res = await api.get('/queries/mine');
+      setPastQueries(res.data.queries || []);
+    } catch {
+      setPastQueries([]);
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  useEffect(() => {
+    loadPastQueries();
+  }, [activePatient?.id]);
 
   const submit = async (e) => {
     e?.preventDefault();
@@ -19,7 +58,7 @@ export default function PostQuery() {
     setBusy(true);
     try {
       const form = new FormData();
-      form.append('description', description);
+      form.append('description', description.trim());
       if (category) form.append('category', category);
       if (file) form.append('attachment', file);
       const res = await api.post('/queries', form, { headers: { 'Content-Type': 'multipart/form-data' } });
@@ -27,6 +66,7 @@ export default function PostQuery() {
       setDescription('');
       setCategory('');
       setFile(null);
+      await loadPastQueries();
     } catch (err) {
       setError(apiErrorMessage(err));
     } finally {
@@ -35,187 +75,236 @@ export default function PostQuery() {
   };
 
   return (
-    <div className="w-full space-y-6">
-      {/* Main Hero Card Container */}
-      <div className="w-full bg-[#EED8C5]/30 rounded-[32px] p-8 sm:p-12 lg:p-14 border border-[#E9D5C2] relative overflow-hidden shadow-2xs">
-        <div className="grid grid-cols-1 lg:grid-cols-[1.1fr_1fr] gap-10 lg:gap-14 items-center">
-          
-          {/* Left Column: Heading, Subtext, and Step Highlights */}
-          <div className="space-y-6 sm:space-y-8">
-            {/* Top Sub-tag */}
-            <div className="flex items-center gap-2">
-              <span className="h-[2px] w-6 bg-[#CAA067]" />
-              <span className="text-[12px] sm:text-[13px] font-bold tracking-widest uppercase text-[#CAA067]">
-                POST A QUERY
-              </span>
-            </div>
+    <div className="space-y-6">
+      <header>
+        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Symptom triage</h1>
+        <p className="mt-1 text-sm text-slate-500">
+          Not sure which department to book? Describe symptoms for{' '}
+          <span className="font-medium text-slate-700">{activePatient?.name || 'your profile'}</span> to get matched with the right speciality.
+        </p>
+      </header>
 
-            {/* Main Headline */}
-            <div className="space-y-1">
-              <h1 className="text-[32px] sm:text-[42px] lg:text-[48px] font-black text-[#2B434C] leading-[1.15] font-display tracking-tight">
-                It is your health
-              </h1>
-              <div className="text-[32px] sm:text-[42px] lg:text-[48px] italic font-serif text-[#CAA067] leading-[1.15] tracking-tight">
-                at your fingertips
-              </div>
-            </div>
-
-            {/* Description Body */}
-            <p className="text-[#64748B] text-[14px] sm:text-[15.5px] leading-relaxed max-w-lg font-medium">
-              Guided with best experts. Our digital health platform is removing distance from healthcare. Delivering better digital health. Wherever whenever.
-            </p>
-
-            {/* Steps / Highlights (1 and 2) */}
-            <div className="space-y-4 pt-2">
-              {/* Step 1 */}
-              <div className="flex items-start gap-4">
-                <div className="w-7 h-7 rounded-full bg-[#CAA067] text-white flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 shadow-2xs">
-                  1
-                </div>
-                <p className="text-[13.5px] sm:text-[14.5px] font-semibold text-[#2B434C] leading-snug">
-                  Describe your health concern in your own words
-                </p>
-              </div>
-
-              {/* Step 2 */}
-              <div className="flex items-start gap-4">
-                <div className="w-7 h-7 rounded-full bg-[#CAA067] text-white flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 shadow-2xs">
-                  2
-                </div>
-                <p className="text-[13.5px] sm:text-[14.5px] font-semibold text-[#2B434C] leading-snug">
-                  Hit Post Query — we connect you to the right specialist
-                </p>
-              </div>
-            </div>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Form Card (7 cols) */}
+        <section className="card lg:col-span-7 space-y-4">
+          <div className="border-b border-slate-100 pb-3">
+            <h2 className="text-base font-semibold text-slate-900">Describe your concern</h2>
+            <p className="text-xs text-slate-500 mt-0.5">Include duration, severity, and any recent medications.</p>
           </div>
 
-          {/* Right Column: Circular Card with Floating Planetary Rotating Ring */}
-          <div className="relative flex items-center justify-center py-6 lg:py-4">
-            
-            {/* Central Ambient Glow */}
-            <div className="absolute w-[380px] h-[380px] rounded-full bg-[#CAA067]/10 blur-2xl animate-pulse-halo pointer-events-none -z-0" />
+          {error && (
+            <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
+              {error}
+            </div>
+          )}
 
-            {/* Main Primary Orbit Ring with Glowing Satellite Node */}
-            <div className="absolute w-[460px] h-[460px] sm:w-[510px] sm:h-[510px] rounded-full border border-[#CAA067]/30 pointer-events-none -z-0 flex items-start justify-center animate-orbit-slow">
-              <div className="relative -mt-[8px] flex items-center justify-center">
-                <span className="w-4 h-4 rounded-full bg-[#CAA067] shadow-[0_0_12px_rgba(202,160,103,0.9)]" />
-                <span className="absolute w-8 h-8 rounded-full bg-[#CAA067]/20 animate-ping" />
-              </div>
+          <form onSubmit={submit} className="space-y-4">
+            <div>
+              <label className="label" htmlFor="query-category">Duration or area (optional)</label>
+              <input
+                id="query-category"
+                type="text"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                placeholder="e.g. 3 days, Skin, Digestion, Fever"
+                className="input"
+              />
             </div>
 
-            {/* Secondary Concentric Dashed Ring Counter-Rotating */}
-            <div className="absolute w-[520px] h-[520px] sm:w-[570px] sm:h-[570px] rounded-full border border-dashed border-[#CAA067]/20 pointer-events-none -z-0 flex items-end justify-center animate-orbit-reverse">
-              <div className="relative -mb-[6px] flex items-center justify-center">
-                <span className="w-3 h-3 rounded-full bg-[#DEC39E] shadow-sm" />
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="label !mb-0" htmlFor="query-description">Symptom description *</label>
+                <span className="text-xs text-slate-400 tabular-nums">
+                  {description.length}/{MAX_LEN}
+                </span>
               </div>
+              <textarea
+                id="query-description"
+                rows={4}
+                maxLength={MAX_LEN}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Describe your symptoms, when they started, and any medications taken..."
+                className="input resize-none"
+              />
             </div>
 
-            {/* Inner Circular White Card with Interactive Zoom */}
-            <div className="group relative z-10 w-full max-w-[430px] rounded-[36px] bg-white p-7 sm:p-9 shadow-[0_12px_36px_rgba(0,0,0,0.05)] border border-[#EDE2D5] transition-all duration-300 hover:shadow-[0_18px_48px_rgba(0,0,0,0.09)]">
-              
-              {/* Header Icon + Title */}
-              <div className="flex flex-col items-center text-center mb-5">
-                <div className="w-12 h-12 rounded-2xl bg-[#CAA067] flex items-center justify-center text-white mb-3 shadow-xs transition-transform duration-300 group-hover:scale-110">
-                  {/* Message/Speech Bubble Icon */}
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" className="w-6 h-6">
-                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                  </svg>
-                </div>
-                <h3 className="text-[19px] sm:text-[21px] font-black text-[#2B434C] font-display">
-                  What's your concern today?
-                </h3>
-                <p className="text-[12px] sm:text-[13px] text-[#64748B] mt-1 font-medium">
-                  Be as brief or detailed as you like.
-                </p>
-              </div>
-
-              {/* Error Banner */}
-              <AnimatePresence>
-                {error && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -6, height: 0 }}
-                    animate={{ opacity: 1, y: 0, height: 'auto' }}
-                    exit={{ opacity: 0, height: 0 }}
-                    className="mb-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-center"
-                  >
-                    {error}
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              {/* Form Input Area */}
-              <form onSubmit={submit} className="space-y-4">
-                <div className="relative">
-                  <textarea
-                    rows={5}
-                    maxLength={MAX_LEN}
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    placeholder="e.g. Chest discomfort after meals, recurring for 3 weeks..."
-                    className="w-full bg-[#FAF3EC]/60 border border-[#EBE0D3] rounded-2xl p-4 text-[13.5px] sm:text-[14px] text-[#2B434C] font-medium placeholder:text-[#94A3B8] placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-[#CAA067]/40 focus:border-[#CAA067] resize-none transition-all"
-                  />
-                  <div className="text-[11px] font-bold text-[#94A3B8] text-right mt-1 px-1">
-                    {description.length}/{MAX_LEN}
-                  </div>
-                </div>
-
-                {/* Post Query Pill Button */}
-                <button
-                  type="submit"
-                  disabled={!description.trim() || busy}
-                  className="w-full bg-[#CAA067] hover:bg-[#B88F55] active:scale-[0.99] text-white py-3 rounded-full font-bold text-[14.5px] sm:text-[15px] shadow-xs hover:shadow-md transition-all duration-200 disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  {/* Paper Plane / Send Icon */}
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
-                    <line x1="22" y1="2" x2="11" y2="13" />
-                    <polygon points="22 2 15 22 11 13 2 9 22 2" />
-                  </svg>
-                  <span>{busy ? 'Posting Query…' : 'Post Query'}</span>
-                </button>
-              </form>
-
+            <div>
+              <label className="label">Attach photo or lab report (optional, max 4 MB)</label>
+              <input
+                type="file"
+                accept=".pdf,.jpg,.jpeg,.png"
+                onChange={(e) => setFile(e.target.files?.[0] || null)}
+                className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200 cursor-pointer border border-slate-200 rounded-lg p-1.5 bg-slate-50/70"
+              />
             </div>
+
+            <button
+              type="submit"
+              disabled={!description.trim() || busy}
+              className="btn-primary w-full py-2.5"
+            >
+              <PatientIcon name="send" className="h-4 w-4" />
+              <span>{busy ? 'Matching specialist…' : 'Find recommended speciality'}</span>
+            </button>
+          </form>
+        </section>
+
+        {/* Quick Examples Sidebar (5 cols) */}
+        <aside className="card lg:col-span-5 space-y-3.5">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">Common symptom examples</h2>
+            <p className="text-xs text-slate-500 mt-0.5">Select an example to pre-fill the description.</p>
           </div>
-
-        </div>
+          <div className="flex flex-col gap-2">
+            {QUICK_CONCERNS.map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                onClick={() => setDescription(prompt)}
+                className="rounded-lg border border-slate-200/90 bg-slate-50/60 hover:border-teal-300 hover:bg-teal-50/40 px-3.5 py-2.5 text-left text-xs font-medium text-slate-700 hover:text-teal-900 transition-colors cursor-pointer"
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
+          <p className="border-t border-slate-100 pt-3 text-[11px] text-slate-400 leading-relaxed">
+            This tool helps route you to a relevant medical department and does not replace emergency care.
+          </p>
+        </aside>
       </div>
 
-      {/* Query Result / Recommendation Card */}
+      {/* Routing Result */}
       {result && (
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="bg-white rounded-3xl p-6 sm:p-8 border border-[#E9D5C2] shadow-xs space-y-4"
-        >
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-[#FAF3EC] flex items-center justify-center text-[#CAA067]">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="w-5 h-5">
-                <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-                <polyline points="22 4 12 14.01 9 11.01" />
-              </svg>
+        <section className="card space-y-4 border-teal-200 bg-teal-50/25">
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-700 text-white">
+              <PatientIcon name="check" className="h-4 w-4" strokeWidth={2.2} />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-[#2B434C]">
-                Matched Speciality: <span className="text-[#CAA067]">{result.matchedSpeciality?.name || 'General Physician'}</span>
+              <h2 className="text-base font-semibold text-slate-900">
+                Recommended department:{' '}
+                <span className="text-teal-700">{result.matchedSpeciality?.name || 'General Physician'}</span>
               </h2>
-              <p className="text-xs text-slate-500">Based on your query description, here are our recommended specialists:</p>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Choose an available specialist below to schedule a consultation.
+              </p>
             </div>
           </div>
 
           {result.recommendedDoctors?.length > 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 pt-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
               {result.recommendedDoctors.map((doc) => (
-                <div key={doc.id} className="p-4 rounded-2xl bg-[#FAF3EC]/60 border border-[#EBE0D3] space-y-2">
-                  <div className="font-bold text-[#2B434C] text-[15px]">{doc.name}</div>
-                  <div className="text-xs font-semibold text-[#CAA067]">₹{Number(doc.fee).toFixed(0)} per consultation</div>
+                <div
+                  key={doc.id}
+                  className="rounded-xl bg-white border border-slate-200/90 p-4 flex flex-col justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-teal-50 border border-teal-100 text-xs font-semibold text-teal-800">
+                      {getInitials(doc.name, 'DR')}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-semibold text-slate-900">{doc.name}</div>
+                      <div className="text-xs text-slate-500 tabular-nums">
+                        ₹{Number(doc.fee).toFixed(0)} · {doc.experienceYrs || 8}+ yrs exp
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigate(
+                        `/patient/book?doctorId=${encodeURIComponent(doc.id)}${
+                          doc.specialityId ? `&specialityId=${encodeURIComponent(doc.specialityId)}` : ''
+                        }`,
+                        { state: { doctorId: doc.id, specialityId: doc.specialityId } }
+                      )
+                    }
+                    className="btn-primary !py-2 text-xs w-full"
+                  >
+                    Book consultation
+                  </button>
                 </div>
               ))}
             </div>
           ) : (
-            <p className="text-sm text-slate-500 italic">No specific doctors listed currently for this speciality. Our care team will get back to you shortly.</p>
+            <p className="text-sm text-slate-500">
+              No doctors listed for this department right now. You can browse all specialists from Find a doctor.
+            </p>
           )}
-        </motion.div>
+        </section>
       )}
+
+      {/* Past Queries */}
+      <section className="card space-y-4">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Previous queries ({pastQueries.length})
+            </h2>
+            <p className="text-xs text-slate-500">Past symptom submissions and matched departments</p>
+          </div>
+        </div>
+
+        {loadingHistory ? (
+          <div className="py-6 text-center text-xs text-slate-500">Loading query history…</div>
+        ) : pastQueries.length === 0 ? (
+          <div className="py-8 text-center text-sm text-slate-500">
+            No symptom queries submitted yet for {activePatient?.name || 'this profile'}.
+          </div>
+        ) : (
+          <div className="grid sm:grid-cols-2 gap-3.5">
+            {pastQueries.map((q) => (
+              <div
+                key={q.id}
+                className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-4 flex flex-col justify-between gap-3 text-xs"
+              >
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="rounded bg-teal-50 border border-teal-200/70 px-2 py-0.5 font-medium text-teal-800">
+                      {q.matchedSpecialityName || 'General Physician'}
+                    </span>
+                    <span className="text-slate-400 tabular-nums">
+                      {new Date(q.createdAt).toLocaleDateString()}
+                    </span>
+                  </div>
+                  <p className="text-slate-800 leading-relaxed break-words">{q.description}</p>
+                  {q.category && <p className="text-slate-500 break-words">Note: {q.category}</p>}
+                </div>
+
+                <div className="border-t border-slate-200/70 pt-2.5 flex flex-wrap items-center justify-between gap-2">
+                  {q.attachmentUrl ? (
+                    <a
+                      href={q.attachmentUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 font-medium text-teal-700 hover:underline"
+                    >
+                      <PatientIcon name="paperclip" className="h-3.5 w-3.5" />
+                      <span>View attachment</span>
+                    </a>
+                  ) : (
+                    <span className="text-slate-400">No attachment</span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigate(
+                        `/patient/book${
+                          q.matchedSpecialityId ? `?specialityId=${encodeURIComponent(q.matchedSpecialityId)}` : ''
+                        }`
+                      )
+                    }
+                    className="font-semibold text-teal-700 hover:underline cursor-pointer"
+                  >
+                    Book specialist
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

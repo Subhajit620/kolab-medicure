@@ -1,8 +1,8 @@
 const path = require('path');
 const dotenv = require('dotenv');
 
-dotenv.config({ path: path.join(__dirname, '../../.env') });
-dotenv.config();
+dotenv.config({ path: path.join(__dirname, '../../.env'), override: false });
+dotenv.config({ override: false });
 
 // Ensure Node.js on AWS EC2 (which defaults to UTC) always uses Indian Standard Time (IST)
 // for all date/time calculations and formatting across the backend.
@@ -11,15 +11,29 @@ process.env.TZ = process.env.TZ || 'Asia/Kolkata';
 const { normalizeMobile } = require('../utils/mobile');
 
 function bool(v, def) {
-  if (v === undefined) return def;
-  return String(v).toLowerCase() === 'true';
+  if (v === undefined || String(v).trim() === '') return def;
+  return String(v).trim().toLowerCase() === 'true';
 }
 
+const nodeEnv = process.env.NODE_ENV || 'development';
+const clientOrigin = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
+const jwtSecret = process.env.JWT_SECRET;
+if (
+  nodeEnv === 'production' &&
+  (!jwtSecret || jwtSecret.length < 32 || jwtSecret === 'dev-secret-change-me')
+) {
+  throw new Error('Set a unique JWT_SECRET of at least 32 characters before starting production.');
+}
+
+const defaultMock = nodeEnv !== 'production';
+const rawReservedAdmin = process.env.RESERVED_ADMIN_MOBILE || (nodeEnv === 'production' ? '' : '8101421053');
+
 module.exports = {
-  nodeEnv: process.env.NODE_ENV || 'development',
+  nodeEnv,
   port: parseInt(process.env.PORT || '4000', 10),
-  clientOrigin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
-  jwtSecret: process.env.JWT_SECRET || 'dev-secret-change-me',
+  clientOrigin,
+  clientOrigins: clientOrigin.split(',').map((origin) => origin.trim().replace(/\/$/, '')).filter(Boolean),
+  jwtSecret: jwtSecret || 'dev-secret-change-me',
   sessionCookieName: process.env.SESSION_COOKIE_NAME || 'tuskmed_session',
   // The one mobile number permanently reserved for the platform admin (see
   // prisma/seed.js). Guarded in two places: auth.js provisions it as ADMIN
@@ -28,16 +42,17 @@ module.exports = {
   // silently downgrade the admin account's role).
   // Normalized regardless of how it's written in .env, so "8101421053" and
   // "+918101421053" are guaranteed to match the same canonical value.
-  reservedAdminMobile: normalizeMobile(process.env.RESERVED_ADMIN_MOBILE || '8101421053'),
+  reservedAdminMobile: rawReservedAdmin ? normalizeMobile(rawReservedAdmin) : '',
   // Global default, overridable per integration below (e.g. MOCK_WHATSAPP=false
   // to send real OTPs while payment/video/storage stay safely mocked).
-  mockIntegrations: bool(process.env.MOCK_INTEGRATIONS, true),
+  // Defaults to false in production so live services are never silently mocked.
+  mockIntegrations: bool(process.env.MOCK_INTEGRATIONS, defaultMock),
   mock: {
-    whatsapp: bool(process.env.MOCK_WHATSAPP, bool(process.env.MOCK_INTEGRATIONS, true)),
-    payment: bool(process.env.MOCK_PAYMENT, bool(process.env.MOCK_INTEGRATIONS, true)),
-    video: bool(process.env.MOCK_VIDEO, bool(process.env.MOCK_INTEGRATIONS, true)),
-    storage: bool(process.env.MOCK_STORAGE, bool(process.env.MOCK_INTEGRATIONS, true)),
-    genAi: bool(process.env.MOCK_GEN_AI, bool(process.env.MOCK_INTEGRATIONS, true)),
+    whatsapp: bool(process.env.MOCK_WHATSAPP, bool(process.env.MOCK_INTEGRATIONS, defaultMock)),
+    payment: bool(process.env.MOCK_PAYMENT, bool(process.env.MOCK_INTEGRATIONS, defaultMock)),
+    video: bool(process.env.MOCK_VIDEO, bool(process.env.MOCK_INTEGRATIONS, defaultMock)),
+    storage: bool(process.env.MOCK_STORAGE, bool(process.env.MOCK_INTEGRATIONS, defaultMock)),
+    genAi: bool(process.env.MOCK_GEN_AI, bool(process.env.MOCK_INTEGRATIONS, defaultMock)),
   },
 
   whatsapp: {
@@ -79,7 +94,7 @@ module.exports = {
   },
   anthropic: {
     apiKey: process.env.ANTHROPIC_API_KEY || '',
-    model: process.env.ANTHROPIC_MODEL || 'claude-sonnet-5',
+    model: process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-5-20250929',
   },
   rules: {
     slotLockMinutes: parseInt(process.env.SLOT_LOCK_MINUTES || '10', 10),

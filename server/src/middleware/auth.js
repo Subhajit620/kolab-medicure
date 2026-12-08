@@ -1,24 +1,65 @@
 const jwt = require('jsonwebtoken');
+const { createHash, randomUUID } = require('node:crypto');
 const env = require('../config/env');
 const prisma = require('../db/prisma');
 const { ApiError } = require('../utils/errors');
 
+const revokedSessionPrefix = 'internal:revoked-session:';
+
 function signSession(account) {
-  return jwt.sign({ sub: account.id, role: account.role }, env.jwtSecret, { expiresIn: '7d' });
+  return jwt.sign({ sub: account.id, role: account.role }, env.jwtSecret, { expiresIn: '7d', jwtid: randomUUID() });
+}
+
+async function verifySession(token) {
+  let payload;
+  try {
+    payload = jwt.verify(token, env.jwtSecret);
+  } catch {
+    return null;
+  }
+  if (!payload.sub || !Number.isSafeInteger(payload.exp)) return null;
+  const expiresAt = new Date(payload.exp * 1000);
+  const hash = createHash('sha256').update(token).digest('hex');
+  const id = `${revokedSessionPrefix}${+expiresAt}:${hash}`;
+  if (await isSessionRevoked(id)) return null;
+  return { id, accountId: payload.sub, expiresAt };
+}
+
+async function isSessionRevoked(id) {
+  return Boolean(await prisma.config.findUnique({ where: { key: id }, select: { key: true } }));
+}
+
+async function revokeSession({ id }) {
+  await prisma.$transaction([
+    prisma.config.deleteMany({ where: { key: { startsWith: revokedSessionPrefix, lt: `${revokedSessionPrefix}${Date.now()}:` } } }),
+    prisma.config.upsert({ where: { key: id }, create: { key: id, value: true }, update: { value: true } }),
+  ]);
+}
+
+function cookieOptions(res) {
+  return {
+    httpOnly: true,
+    secure: env.nodeEnv === 'production' || Boolean(res.req?.secure),
+    sameSite: 'lax',
+  };
 }
 
 function setSessionCookie(res, account) {
   const token = signSession(account);
   res.cookie(env.sessionCookieName, token, {
-    httpOnly: true,
-    secure:false,
-    sameSite: 'lax',
+    ...cookieOptions(res),
     maxAge: 7 * 24 * 60 * 60 * 1000,
   });
 }
 
 function clearSessionCookie(res) {
-  res.clearCookie(env.sessionCookieName);
+  res.clearCookie(env.sessionCookieName, cookieOptions(res));
+}
+
+async function isDoctorAccountInactive(account) {
+  if (account?.role !== 'DOCTOR' || typeof prisma.doctor?.findUnique !== 'function') return false;
+  const doc = await prisma.doctor.findUnique({ where: { accountId: account.id }, select: { active: true } });
+  return Boolean(doc && doc.active === false);
 }
 
 /** Requires a valid session; attaches req.account (fresh from DB). */
@@ -26,15 +67,15 @@ async function requireAuth(req, res, next) {
   try {
     const token = req.cookies?.[env.sessionCookieName];
     if (!token) throw new ApiError(401, 'Not authenticated', 'NO_SESSION');
-    let payload;
-    try {
-      payload = jwt.verify(token, env.jwtSecret);
-    } catch {
-      throw new ApiError(401, 'Session expired or invalid', 'BAD_SESSION');
-    }
-    const account = await prisma.account.findUnique({ where: { id: payload.sub } });
+    const session = await verifySession(token);
+    if (!session) throw new ApiError(401, 'Session expired or invalid', 'BAD_SESSION');
+    const account = await prisma.account.findUnique({ where: { id: session.accountId } });
     if (!account) throw new ApiError(401, 'Account not found', 'NO_ACCOUNT');
+    if (await isDoctorAccountInactive(account)) {
+      throw new ApiError(403, 'Your doctor account is inactive. Please contact the clinic administrator.', 'DOCTOR_INACTIVE');
+    }
     req.account = account;
+    req.session = session;
     next();
   } catch (err) {
     next(err);
@@ -47,8 +88,7 @@ function requireRole(...roles) {
     if (!req.account) {
       return next(new ApiError(401, 'Not authenticated', 'NO_SESSION'));
     }
-    // Allow if role is matched or user is ADMIN
-    if (roles.includes(req.account.role) || req.account.role === 'ADMIN') {
+    if (roles.includes(req.account.role)) {
       return next();
     }
     return next(new ApiError(403, 'Forbidden for this role', 'FORBIDDEN_ROLE'));
@@ -60,13 +100,20 @@ async function optionalAuth(req, res, next) {
   try {
     const token = req.cookies?.[env.sessionCookieName];
     if (!token) return next();
-    const payload = jwt.verify(token, env.jwtSecret);
-    const account = await prisma.account.findUnique({ where: { id: payload.sub } });
-    if (account) req.account = account;
+    const session = await verifySession(token);
+    if (!session) return next();
+    const account = await prisma.account.findUnique({ where: { id: session.accountId } });
+    if (account && !(await isDoctorAccountInactive(account))) {
+      req.account = account;
+      req.session = session;
+    }
     return next();
   } catch {
     return next();
   }
 }
 
-module.exports = { signSession, setSessionCookie, clearSessionCookie, requireAuth, optionalAuth, requireRole };
+module.exports = {
+  signSession, verifySession, isSessionRevoked, revokeSession, revokedSessionPrefix,
+  setSessionCookie, clearSessionCookie, requireAuth, optionalAuth, requireRole,
+};

@@ -8,7 +8,13 @@ export default function DoctorPatientDetail() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api.get(`/doctor/patients/${id}`).then((res) => setData(res.data)).catch(() => setError('Could not load this patient.'));
+    let active = true;
+    setError('');
+    setData(null);
+    api.get(`/doctor/patients/${id}`)
+      .then((res) => { if (active) setData(res.data); })
+      .catch(() => { if (active) setError('Could not load this patient.'); });
+    return () => { active = false; };
   }, [id]);
 
   if (error) return <p className="text-sm text-red-600">{error}</p>;
@@ -35,11 +41,11 @@ export default function DoctorPatientDetail() {
       <div className="card">
         <h1 className="text-xl font-bold">{patient.name}</h1>
         <p className="text-sm text-slate-500">{patient.age} years &middot; {patient.gender}</p>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-3 text-sm">
-          {patient.mobile && <div><span className="text-slate-400">Mobile:</span> {patient.mobile}</div>}
-          {patient.email && <div><span className="text-slate-400">Email:</span> {patient.email}</div>}
-          {patient.city && <div><span className="text-slate-400">City:</span> {patient.city}</div>}
-          {patient.state && <div><span className="text-slate-400">State:</span> {patient.state}</div>}
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mt-3 text-sm">
+          {patient.mobile && <div className="min-w-0 break-words"><span className="text-slate-400">Mobile:</span> {patient.mobile}</div>}
+          {patient.email && <div className="min-w-0 break-all"><span className="text-slate-400">Email:</span> {patient.email}</div>}
+          {patient.city && <div className="min-w-0 break-words"><span className="text-slate-400">City:</span> {patient.city}</div>}
+          {patient.state && <div className="min-w-0 break-words"><span className="text-slate-400">State:</span> {patient.state}</div>}
         </div>
       </div>
 
@@ -99,14 +105,24 @@ export default function DoctorPatientDetail() {
       </div>
 
       <div className="card space-y-3">
-        <h2 className="font-semibold">Uploaded documents</h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-semibold">Reports shared across your visits</h2>
+          <span className="badge bg-slate-100 text-slate-600 tabular-nums">{documents.length}</span>
+        </div>
         {documents.length === 0 ? (
-          <p className="text-sm text-slate-400">No documents uploaded.</p>
+          <p className="text-sm text-slate-400">No reports have been shared with your visits yet.</p>
         ) : (
-          <ul className="list-disc list-inside text-sm">
+          <ul className="divide-y divide-slate-100 text-sm">
             {documents.map((d) => (
-              <li key={d.id}>
-                <a className="text-brand-600 hover:underline" href={d.fileUrl} target="_blank" rel="noreferrer">{d.fileName}</a>
+              <li key={d.id} className="py-2 flex items-center justify-between gap-3">
+                <a className="truncate text-brand-600 font-medium hover:underline" href={d.fileUrl} target="_blank" rel="noreferrer">
+                  {d.fileName}
+                </a>
+                {d.visitDate && (
+                  <span className="shrink-0 text-xs text-slate-400 tabular-nums">
+                    Shared on {new Date(d.visitDate).toLocaleDateString()}
+                  </span>
+                )}
               </li>
             ))}
           </ul>

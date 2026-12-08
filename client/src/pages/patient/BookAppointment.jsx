@@ -1,55 +1,42 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import api, { apiErrorMessage } from '../../api/client';
+import { checkoutPayment } from '../../api/checkout';
 import { getSocket } from '../../api/socket';
 import { useAuth } from '../../context/AuthContext';
-import { motion, AnimatePresence, AnimatedNumber } from '../../components/motion';
+import { PatientIcon, getInitials } from './PatientIcons';
 
 const MODES = [
   {
     value: 'VIDEO',
-    title: 'Video Consultation',
-    desc: 'Consult from home with encrypted HD video & digital Rx',
-    icon: (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="w-5 h-5">
-        <polygon points="23 7 16 12 23 17 23 7" />
-        <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-      </svg>
-    ),
-    badge: 'Fastest & Recommended',
+    title: 'Video consultation',
+    desc: 'Consult remotely with encrypted video and digital prescription.',
+    icon: 'video',
+    badge: 'Recommended',
   },
   {
     value: 'IN_CLINIC',
-    title: 'In-Clinic Visit',
-    desc: 'Meet the doctor in person at our affiliated clinic',
-    icon: (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="w-5 h-5">
-        <path d="M19 21V5a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v16" />
-        <path d="M3 21h18" />
-        <path d="M9 7h1" />
-        <path d="M9 11h1" />
-        <path d="M14 7h1" />
-        <path d="M14 11h1" />
-      </svg>
-    ),
-    badge: 'Physical Examination',
+    title: 'In-clinic visit',
+    desc: 'Meet your doctor in person at the affiliated clinic.',
+    icon: 'clinic',
+    badge: 'In person',
   },
 ];
 
 const QUICK_SYMPTOM_TAGS = [
-  { label: '🤒 Fever & Flu', category: 'General Medicine' },
-  { label: '🧴 Skin Rash / Acne', category: 'Dermatology' },
-  { label: '🫀 Chest / Heart', category: 'Cardiology' },
-  { label: '🤢 Stomach & Acidity', category: 'Gastroenterology' },
-  { label: '🤕 Headache & Migraine', category: 'Neurology' },
-  { label: '🤧 Cough & Cold', category: 'General Medicine' },
-  { label: '👶 Child Healthcare', category: 'Pediatrics' },
-  { label: '📋 Routine Follow-up', category: 'Follow-up' },
+  { label: 'Fever & flu', category: 'General Medicine' },
+  { label: 'Skin rash or acne', category: 'Dermatology' },
+  { label: 'Chest or heart concern', category: 'Cardiology' },
+  { label: 'Stomach & acidity', category: 'Gastroenterology' },
+  { label: 'Headache & migraine', category: 'Neurology' },
+  { label: 'Cough & cold', category: 'General Medicine' },
+  { label: 'Child healthcare', category: 'Pediatrics' },
+  { label: 'Routine follow-up', category: 'Follow-up' },
 ];
 
 const SUGGESTED_PROMOS = [
-  { code: 'WELCOME10', discount: '10% OFF', desc: 'Welcome bonus for your consultation' },
-  { code: 'FLAT100', discount: 'FLAT ₹100 OFF', desc: 'Special teleconsultation savings' },
+  { code: 'WELCOME10', discount: '10% off', desc: 'Welcome offer for your consultation' },
+  { code: 'FLAT100', discount: '20% off', desc: 'Teleconsultation savings' },
 ];
 
 function getNextDays(count = 14) {
@@ -74,13 +61,9 @@ function categorizeSlots(slots) {
   slots.forEach((s) => {
     const d = new Date(s.start);
     const hour = d.getHours();
-    if (hour < 12) {
-      morning.push(s);
-    } else if (hour < 17) {
-      afternoon.push(s);
-    } else {
-      evening.push(s);
-    }
+    if (hour < 12) morning.push(s);
+    else if (hour < 17) afternoon.push(s);
+    else evening.push(s);
   });
 
   return { morning, afternoon, evening };
@@ -105,63 +88,99 @@ export default function BookAppointment() {
   const [slots, setSlots] = useState([]);
   const [slotsLoading, setSlotsLoading] = useState(false);
 
-  // Step 1: Selection states
   const [date, setDate] = useState(nextDays[0]?.dateStr || '');
   const [specialityId, setSpecialityId] = useState(initialSpecialityId);
   const [doctorId, setDoctorId] = useState(initialDoctorId);
   const [mode, setMode] = useState(initialMode);
   const [slotId, setSlotId] = useState('');
 
-  // Step 2: Problem & Documents
   const [symptoms, setSymptoms] = useState('');
   const [category, setCategory] = useState('');
   const [file, setFile] = useState(null);
   const [fileError, setFileError] = useState('');
+  const [libraryReports, setLibraryReports] = useState([]);
+  const [selectedReportIds, setSelectedReportIds] = useState([]);
 
-  // Step 3: Checkout & Payment
   const [promoCode, setPromoCode] = useState('');
   const [appliedPromo, setAppliedPromo] = useState('');
-  const [promoState, setPromoState] = useState(null); // null | valid | invalid | expired
+  const [promoState, setPromoState] = useState(null);
   const [feeInfo, setFeeInfo] = useState(null);
 
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [bookingSuccess, setBookingSuccess] = useState(null);
+  const [checkoutAttempt, setCheckoutAttempt] = useState(null);
 
-  // Sync incoming navigation state / query params when navigating to BookAppointment
   useEffect(() => {
     setBookingSuccess(null);
+    setCheckoutAttempt(null);
     setStep(1);
     if (initialSpecialityId) setSpecialityId(initialSpecialityId);
     if (initialDoctorId) setDoctorId(initialDoctorId);
     if (initialMode) setMode(initialMode);
   }, [initialDoctorId, initialSpecialityId, initialMode, location.key]);
 
-  // Load specialities
   useEffect(() => {
     api.get('/specialities').then((res) => setSpecialities(res.data.specialities || [])).catch(() => {});
   }, []);
 
-  // Load all doctors or filtered by speciality
   useEffect(() => {
+    setSelectedReportIds([]);
+    if (!activePatient?.id) {
+      setLibraryReports([]);
+      return undefined;
+    }
+    let cancelled = false;
+    api
+      .get('/patient-portal/reports', { params: { patientId: activePatient.id } })
+      .then((res) => {
+        if (!cancelled) setLibraryReports(res.data.reports || []);
+      })
+      .catch(() => {
+        if (!cancelled) setLibraryReports([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activePatient?.id]);
+
+  const toggleSelectedReport = (reportId) => {
+    setSelectedReportIds((prev) =>
+      prev.includes(reportId) ? prev.filter((id) => id !== reportId) : [...prev, reportId]
+    );
+  };
+
+  const pendingSlotIdRef = useRef(null);
+  const initialDoctorAppliedRef = useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
     api
       .get('/doctors', { params: { specialityId: specialityId || undefined } })
       .then((res) => {
+        if (cancelled) return;
         const docs = res.data.doctors || [];
         setDoctors(docs);
-        const targetId = initialDoctorId || doctorId;
-        if (targetId && docs.some((d) => d.id === targetId)) {
-          setDoctorId(targetId);
-        } else if (docs.length > 0 && !doctorId) {
-          setDoctorId(docs[0].id);
-        }
+        setDoctorId((prev) => {
+          if (!initialDoctorAppliedRef.current && initialDoctorId && docs.some((d) => d.id === initialDoctorId)) {
+            initialDoctorAppliedRef.current = true;
+            return initialDoctorId;
+          }
+          if (prev && docs.some((d) => d.id === prev)) return prev;
+          return docs[0]?.id || '';
+        });
       })
       .catch(() => {
-        setDoctors([]);
+        if (!cancelled) {
+          setDoctors([]);
+          setDoctorId('');
+        }
       });
+    return () => {
+      cancelled = true;
+    };
   }, [specialityId, initialDoctorId]);
 
-  // If specific doctorId requested from outer page, ensure doctor details are fetched
   useEffect(() => {
     if (initialDoctorId) {
       api
@@ -183,41 +202,65 @@ export default function BookAppointment() {
   const selectedDoctor = useMemo(() => doctors.find((d) => d.id === doctorId), [doctors, doctorId]);
   const selectedSlot = useMemo(() => slots.find((s) => s.id === slotId), [slots, slotId]);
 
-  // Fetch available slots
   useEffect(() => {
+    let cancelled = false;
+    const preservedSlotId = pendingSlotIdRef.current;
+    pendingSlotIdRef.current = null;
     setSlotId('');
     setSlots([]);
-    if (!date || !doctorId || !mode) return;
+    if (!date || !doctorId || !mode) return undefined;
     setSlotsLoading(true);
     api
       .get(`/doctors/${doctorId}/slots`, { params: { date, mode } })
-      .then((res) => setSlots(res.data.slots || []))
-      .catch(() => setSlots([]))
-      .finally(() => setSlotsLoading(false));
+      .then((res) => {
+        if (cancelled) return;
+        const list = res.data.slots || [];
+        setSlots(list);
+        if (preservedSlotId && list.some((s) => s.id === preservedSlotId)) {
+          setSlotId(preservedSlotId);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSlots([]);
+      })
+      .finally(() => {
+        if (!cancelled) setSlotsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [date, doctorId, mode]);
 
-  // Real-time slot availability updates via Socket.IO
   useEffect(() => {
     if (!date || !doctorId) return undefined;
     const socket = getSocket();
-    socket.emit('slots:subscribe', { doctorId, date });
+    const subscribe = () => socket.emit('slots:subscribe', { doctorId, date });
+    subscribe();
     const onUpdate = ({ slotId: updatedId, status }) => {
+      if (checkoutAttempt && updatedId === checkoutAttempt.slot?.id) return;
       if (status === 'AVAILABLE') {
-        // Refetch to get fresh slots details
-        api.get(`/doctors/${doctorId}/slots`, { params: { date, mode } }).then((res) => setSlots(res.data.slots || []));
+        api.get(`/doctors/${doctorId}/slots`, { params: { date, mode } }).then((res) => setSlots(res.data.slots || [])).catch(() => {});
         return;
       }
       setSlots((prev) => prev.filter((s) => s.id !== updatedId));
       setSlotId((prev) => (prev === updatedId ? '' : prev));
     };
+    socket.on('connect', subscribe);
     socket.on('slot:update', onUpdate);
     return () => {
       socket.emit('slots:unsubscribe', { doctorId, date });
+      socket.off('connect', subscribe);
       socket.off('slot:update', onUpdate);
     };
-  }, [date, doctorId, mode]);
+  }, [date, doctorId, mode, checkoutAttempt]);
 
-  // Fetch fee breakdown & promo code calculation
+  useEffect(() => {
+    if (checkoutAttempt && activePatient?.id && checkoutAttempt.patient?.id !== activePatient.id) {
+      setCheckoutAttempt(null);
+      setStep(1);
+    }
+  }, [activePatient?.id, checkoutAttempt]);
+
   useEffect(() => {
     if (!doctorId) {
       setFeeInfo(null);
@@ -260,40 +303,103 @@ export default function BookAppointment() {
 
   const step1Complete = date && doctorId && mode && slotId;
   const step2Complete = symptoms.trim().length >= 3;
-  const canBook = step1Complete && step2Complete && !fileError && !busy;
+  const canBook = !busy && (checkoutAttempt || (step1Complete && step2Complete && !fileError));
+  const checkoutQuote = checkoutAttempt
+    ? {
+        fee: checkoutAttempt.fee,
+        discountAmount: checkoutAttempt.discountAmount,
+        finalAmount: checkoutAttempt.amountDue,
+      }
+    : feeInfo;
 
   const submitBooking = async () => {
     setError('');
     setBusy(true);
     try {
-      const bookRes = await api.post('/appointments/book', {
-        doctorId,
-        slotId,
-        mode,
-        symptoms: symptoms.trim(),
-        category: category || undefined,
-        promoCode: promoState === 'valid' ? appliedPromo : undefined,
-      });
-      const { appointmentId } = bookRes.data;
-
-      if (file) {
-        const form = new FormData();
-        form.append('file', file);
-        await api.post(`/appointments/${appointmentId}/documents`, form, {
-          headers: { 'Content-Type': 'multipart/form-data' },
-        }).catch(() => {});
+      let attempt = checkoutAttempt;
+      if (!attempt) {
+        const { data } = await api.post('/appointments/book', {
+          doctorId,
+          slotId,
+          mode,
+          symptoms: symptoms.trim(),
+          category: category || undefined,
+          promoCode: promoState === 'valid' ? appliedPromo : undefined,
+        });
+        attempt = {
+          ...data,
+          doctor: selectedDoctor,
+          slot: selectedSlot,
+          date,
+          mode,
+          file,
+          selectedReportIds: [...selectedReportIds],
+          patient: activePatient,
+        };
+        setCheckoutAttempt(attempt);
       }
 
-     
+      if (attempt.paymentRequired) {
+        if (!attempt.paymentDetails) {
+          if (Date.parse(attempt.slotLockExpiresAt) <= Date.now()) {
+            setCheckoutAttempt(null);
+            setStep(1);
+            throw new Error('The slot reservation expired. Choose an available slot.');
+          }
+          const paymentDetails = await checkoutPayment(attempt.order, attempt.patient);
+          attempt = { ...attempt, paymentDetails };
+          setCheckoutAttempt(attempt);
+        }
 
-      setBookingSuccess({
-        appointmentId,
-        doctor: selectedDoctor,
-        slot: selectedSlot,
-        date,
-        mode,
-      });
+        let verification;
+        for (let retry = 0; retry < 5; retry += 1) {
+          verification = await api.post('/appointments/' + attempt.appointmentId + '/confirm-payment', attempt.paymentDetails);
+          if (verification.status !== 202) break;
+          if (retry < 4) await new Promise((resolve) => setTimeout(resolve, 1500));
+        }
+        if (verification.status === 202) {
+          throw new Error('Payment is still being verified. Check payment status to continue.');
+        }
+        if (verification.data.appointment?.status !== 'CONFIRMED') {
+          setCheckoutAttempt(null);
+          setStep(1);
+          throw new Error(
+            verification.data.refundStatus === 'processed'
+              ? 'This reservation expired and the payment was refunded.'
+              : 'This reservation closed before confirmation. Any captured payment will be handled as a refund.'
+          );
+        }
+      }
+
+      let attachmentError = false;
+      if (attempt.file) {
+        const form = new FormData();
+        form.append('file', attempt.file);
+        try {
+          await api.post('/appointments/' + attempt.appointmentId + '/documents', form);
+        } catch {
+          attachmentError = true;
+        }
+      }
+      if (attempt.selectedReportIds?.length > 0) {
+        try {
+          await api.post('/appointments/' + attempt.appointmentId + '/documents/share', {
+            reportIds: attempt.selectedReportIds,
+          });
+        } catch {
+          attachmentError = true;
+        }
+      }
+      setBookingSuccess({ ...attempt, attachmentError });
+      setCheckoutAttempt(null);
     } catch (err) {
+      const code = err.response?.data?.error?.code;
+      if (
+        ['PAYMENT_FAILED', 'PAYMENT_CONFLICT', 'ORDER_MISMATCH', 'PAYMENT_INVALID', 'PAYMENT_MISMATCH', 'RESERVATION_EXPIRED'].includes(code)
+      ) {
+        setCheckoutAttempt(null);
+        setStep(1);
+      }
       setError(apiErrorMessage(err));
     } finally {
       setBusy(false);
@@ -302,237 +408,193 @@ export default function BookAppointment() {
 
   if (authLoading) {
     return (
-      <div className="max-w-2xl mx-auto rounded-3xl bg-[#FAF3EC] border border-[#F0E5DA] p-12 text-center space-y-4 shadow-sm">
-        <div className="w-12 h-12 border-4 border-[#CAA067] border-t-transparent rounded-full animate-spin mx-auto" />
-        <p className="text-slate-600 text-sm font-medium">Loading booking portal...</p>
+      <div className="max-w-2xl mx-auto card p-10 text-center space-y-3">
+        <div className="w-8 h-8 border-2 border-teal-700 border-t-transparent rounded-full animate-spin mx-auto" />
+        <p className="text-slate-500 text-sm">Loading booking portal…</p>
       </div>
     );
   }
 
   if (!activePatient) {
     return (
-      <div className="max-w-2xl mx-auto rounded-3xl bg-[#FAF3EC] border border-[#F0E5DA] p-8 text-center space-y-4 shadow-sm">
-        <div className="w-16 h-16 rounded-full bg-[#CAA067]/15 text-[#CAA067] flex items-center justify-center mx-auto text-2xl font-bold">
-          👤
+      <div className="max-w-xl mx-auto card p-8 text-center space-y-4">
+        <div className="w-12 h-12 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center mx-auto">
+          <PatientIcon name="user" className="h-6 w-6" />
         </div>
-        <h2 className="text-2xl font-bold text-[#1B365D] font-display">No Active Patient Profile</h2>
-        <p className="text-slate-600 max-w-md mx-auto text-sm leading-relaxed">
-          Please add or select a patient profile before booking an appointment.
+        <h2 className="text-xl font-semibold text-slate-900">No active patient profile</h2>
+        <p className="text-slate-500 max-w-md mx-auto text-sm">
+          Add or select a patient profile before booking an appointment.
         </p>
-        <Link
-          to="/patient/register-patient"
-          className="inline-block bg-[#CAA067] hover:bg-[#B88F55] text-white font-bold px-6 py-3 rounded-xl shadow-xs transition-colors cursor-pointer"
-        >
-          Add Patient Profile
+        <Link to="/patient/register-patient" className="btn-primary inline-flex">
+          Add patient profile
         </Link>
       </div>
     );
   }
 
-  // Success Confirmation View
   if (bookingSuccess) {
     return (
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95 }}
-        animate={{ opacity: 1, scale: 1 }}
-        className="max-w-2xl mx-auto rounded-[32px] bg-white border border-[#F0E5DA] p-8 sm:p-10 text-center space-y-6 shadow-xl"
-      >
-        <div className="w-20 h-20 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto shadow-inner">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" className="w-10 h-10">
-            <polyline points="20 6 9 17 4 12" />
-          </svg>
+      <div className="max-w-2xl mx-auto card p-7 sm:p-9 space-y-6">
+        <div className="flex flex-col items-center text-center space-y-3">
+          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-teal-50 border border-teal-200 text-teal-700">
+            <PatientIcon name="check" className="h-7 w-7" strokeWidth={2.2} />
+          </div>
+          <div>
+            <p className="text-xs font-semibold text-teal-700">Booking confirmed</p>
+            <h2 className="mt-1 text-2xl font-semibold text-slate-900">Appointment scheduled</h2>
+            <p className="mt-1.5 text-sm text-slate-600 max-w-md mx-auto">
+              Your consultation with <strong className="font-semibold text-slate-900">{bookingSuccess.doctor?.name}</strong> is confirmed.
+              {bookingSuccess.mode === 'VIDEO' && ' Your video room link is also available in Messages.'}
+            </p>
+          </div>
         </div>
 
-        <div className="space-y-2">
-          <span className="inline-block px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold uppercase tracking-wider">
-            Booking Confirmed &amp; Paid
-          </span>
-          <h2 className="text-3xl font-black text-[#1B365D] font-display">Appointment Scheduled!</h2>
-          <p className="text-slate-600 text-sm max-w-md mx-auto">
-            Your appointment with <strong className="text-slate-900">{bookingSuccess.doctor?.name}</strong> is confirmed. Your video joining link has been sent to your <strong>Message Box</strong> and WhatsApp.
-          </p>
-        </div>
-
-        {/* Appointment Card Recap */}
-        <div className="bg-[#FAF3EC] border border-[#F0E5DA] rounded-2xl p-5 text-left space-y-3">
-          <div className="flex items-center justify-between border-b border-[#E8DACB] pb-3">
-            <span className="text-xs font-bold text-slate-500 uppercase">Consultation Type</span>
-            <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-white text-[#1B365D] border border-[#E8DACB]">
-              {bookingSuccess.mode === 'VIDEO' ? '📹 Video Consultation' : '🏥 In-Clinic Visit'}
+        <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-5 space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-200/70 pb-3 text-xs">
+            <span className="font-medium text-slate-500">Consultation type</span>
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-800">
+              <PatientIcon name={bookingSuccess.mode === 'VIDEO' ? 'video' : 'clinic'} className="h-3.5 w-3.5 text-teal-700" />
+              <span>{bookingSuccess.mode === 'VIDEO' ? 'Video consultation' : 'In-clinic visit'}</span>
             </span>
           </div>
+
           <div className="grid grid-cols-2 gap-4 text-sm">
             <div>
-              <div className="text-xs text-slate-500 font-medium">Doctor</div>
-              <div className="font-bold text-slate-900">{bookingSuccess.doctor?.name}</div>
-              <div className="text-xs text-[#CAA067] font-semibold">{bookingSuccess.doctor?.speciality}</div>
+              <div className="text-xs text-slate-500">Doctor</div>
+              <div className="mt-0.5 font-semibold text-slate-900">{bookingSuccess.doctor?.name}</div>
+              <div className="text-xs text-teal-700 font-medium">{bookingSuccess.doctor?.speciality}</div>
             </div>
             <div>
-              <div className="text-xs text-slate-500 font-medium">Date &amp; Time</div>
-              <div className="font-bold text-slate-900">
+              <div className="text-xs text-slate-500">Date &amp; time</div>
+              <div className="mt-0.5 font-semibold text-slate-900 tabular-nums">
                 {new Date(bookingSuccess.slot?.start).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
               </div>
-              <div className="text-xs text-slate-600 font-semibold">
+              <div className="text-xs text-slate-600 tabular-nums">
                 {new Date(bookingSuccess.slot?.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
               </div>
             </div>
           </div>
 
-          {bookingSuccess.mode === 'VIDEO' && (
-            <div className="pt-3 border-t border-[#E8DACB] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-              <span className="text-emerald-800 font-semibold">
-                🎥 Video Joining Link is ready in your Message Box
-              </span>
-              <Link
-                to={`/patient/messages/${bookingSuccess.appointmentId}`}
-                className="inline-flex items-center gap-1.5 font-bold text-[#1B365D] hover:text-[#CAA067] underline"
-              >
-                <span>Open Message Box</span>
-                <span>&rarr;</span>
-              </Link>
-            </div>
+          {bookingSuccess.attachmentError && (
+            <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              Your appointment is confirmed, though the report attachment could not be uploaded. You can attach it from Visit records.
+            </p>
           )}
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-3 pt-2">
+        <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
           <button
+            type="button"
             onClick={() => navigate(`/patient/messages/${bookingSuccess.appointmentId}`)}
-            className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white py-3.5 px-6 rounded-xl font-bold shadow-xs transition-colors cursor-pointer"
+            className="flex-1 btn-primary py-2.5"
           >
-            💬 Open Message Box (Join Link)
+            Open messages
           </button>
           <button
-            onClick={() => navigate('/patient/appointments')}
-            className="flex-1 bg-[#CAA067] hover:bg-[#B88F55] text-white py-3.5 px-6 rounded-xl font-bold shadow-xs transition-colors cursor-pointer"
+            type="button"
+            onClick={() => navigate('/patient/past-records')}
+            className="flex-1 btn-secondary py-2.5"
           >
-            Go to My Appointments
+            View visit records
           </button>
           <button
+            type="button"
             onClick={() => {
               setBookingSuccess(null);
               setStep(1);
               setSymptoms('');
               setFile(null);
+              setSelectedReportIds([]);
             }}
-            className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 py-3.5 px-6 rounded-xl font-bold transition-colors cursor-pointer"
+            className="flex-1 btn-ghost border border-slate-200 py-2.5"
           >
-            Book Another Visit
+            Book another
           </button>
         </div>
-      </motion.div>
+      </div>
     );
   }
 
   return (
-    <div className="max-w-4xl mx-auto space-y-8 pb-12">
-      {/* Title & Patient Context Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="max-w-4xl space-y-6 pb-10">
+      {/* Header */}
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-[#1B365D] font-display tracking-tight">
-            Book an Appointment
-          </h1>
-          <p className="text-slate-500 text-sm mt-0.5">
-            Select specialist, choose your preferred slot, and confirm instant consultation.
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Book an appointment</h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Choose a consultation mode, specialist, and time slot for <span className="font-medium text-slate-700">{activePatient.name}</span>.
           </p>
         </div>
+        <Link to="/patient/change-patient" className="text-xs font-medium text-teal-700 hover:underline self-start sm:self-auto">
+          Switch patient profile
+        </Link>
+      </header>
 
-        {/* Active Patient Capsule */}
-        <div className="inline-flex items-center gap-2.5 bg-[#FAF3EC] border border-[#F0E5DA] px-4 py-2 rounded-2xl shadow-2xs self-start sm:self-auto">
-          <div className="w-8 h-8 rounded-xl bg-[#CAA067] text-white flex items-center justify-center font-bold text-xs">
-            {activePatient?.name?.[0]?.toUpperCase() || 'P'}
-          </div>
-          <div className="text-left">
-            <div className="text-[10px] uppercase font-bold text-slate-400 leading-none">Consulting For</div>
-            <div className="text-xs font-extrabold text-[#1B365D] leading-tight capitalize mt-0.5">
-              {activePatient?.name || 'Patient'}
-            </div>
-          </div>
-          <Link
-            to="/patient/change-patient"
-            className="text-[11px] text-[#CAA067] hover:underline font-bold ml-1"
-          >
-            Switch
-          </Link>
-        </div>
-      </div>
-
-      {/* Progress Steps Header */}
-      <div className="grid grid-cols-3 gap-2 sm:gap-4">
+      {/* Clean Horizontal Stepper */}
+      <ol className="grid grid-cols-3 gap-1.5 sm:gap-2.5">
         {[
-          { num: 1, title: 'Doctor & Slot', desc: 'Select specialist & time' },
-          { num: 2, title: 'Health Problem', desc: 'Symptoms & documents' },
-          { num: 3, title: 'Checkout & Pay', desc: 'Review & confirmation' },
+          { num: 1, title: 'Doctor & slot', desc: 'Specialist and time' },
+          { num: 2, title: 'Symptoms', desc: 'Reason & reports' },
+          { num: 3, title: 'Review & pay', desc: 'Confirm booking' },
         ].map((s) => {
           const isCurrent = step === s.num;
           const isDone = step > s.num;
           return (
-            <button
-              key={s.num}
-              type="button"
-              onClick={() => {
-                if (s.num === 1) setStep(1);
-                else if (s.num === 2 && step1Complete) setStep(2);
-              }}
-              className={`p-3 sm:p-4 rounded-2xl border text-left transition-all relative overflow-hidden ${
-                isCurrent
-                  ? 'bg-[#FAF3EC] border-[#CAA067] shadow-xs'
-                  : isDone
-                  ? 'bg-white border-emerald-200 hover:border-emerald-300'
-                  : 'bg-white/60 border-slate-200 opacity-60'
-              }`}
-            >
-              <div className="flex items-center gap-2.5">
-                <div
-                  className={`w-7 h-7 rounded-xl flex items-center justify-center font-bold text-xs shrink-0 ${
-                    isDone
-                      ? 'bg-emerald-500 text-white'
-                      : isCurrent
-                      ? 'bg-[#CAA067] text-white'
-                      : 'bg-slate-100 text-slate-500'
-                  }`}
-                >
-                  {isDone ? '✓' : s.num}
+            <li key={s.num}>
+              <button
+                type="button"
+                disabled={busy || Boolean(checkoutAttempt)}
+                onClick={() => {
+                  if (busy || checkoutAttempt) return;
+                  if (s.num === 1) setStep(1);
+                  else if (s.num === 2 && step1Complete) setStep(2);
+                }}
+                className={`w-full rounded-xl border p-2 sm:p-3.5 text-center sm:text-left transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                  isCurrent
+                    ? 'border-teal-600 bg-teal-50/40'
+                    : isDone
+                    ? 'border-slate-200 bg-white hover:border-slate-300'
+                    : 'border-slate-200/70 bg-white/60 text-slate-400'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row items-center gap-1 sm:gap-2.5">
+                  <span
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                      isDone || isCurrent ? 'bg-teal-700 text-white' : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    {isDone ? <PatientIcon name="check" className="h-3.5 w-3.5" strokeWidth={2.2} /> : s.num}
+                  </span>
+                  <div className="min-w-0">
+                    <div className={`text-[11px] sm:text-sm font-semibold leading-tight ${isCurrent || isDone ? 'text-slate-900' : 'text-slate-500'}`}>
+                      {s.title}
+                    </div>
+                    <div className="hidden sm:block truncate text-[11px] text-slate-500">{s.desc}</div>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <div className="text-xs sm:text-sm font-extrabold text-[#1B365D] truncate">{s.title}</div>
-                  <div className="text-[11px] text-slate-500 hidden sm:block truncate">{s.desc}</div>
-                </div>
-              </div>
-            </button>
+              </button>
+            </li>
           );
         })}
-      </div>
+      </ol>
 
-      {/* Error Callout */}
-      <AnimatePresence>
-        {error && (
-          <motion.div
-            initial={{ opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-            className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-2xl px-4 py-3 font-medium flex items-center gap-2"
-          >
-            <span>⚠️</span>
-            <span>{error}</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* ========================================================================= */}
-      {/* STEP 1: DOCTOR & LIVE TIME SLOT                                            */}
-      {/* ========================================================================= */}
-      {step === 1 && (
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="space-y-6"
+      {error && (
+        <div
+          role="alert"
+          className="flex items-center gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
         >
-          {/* Consultation Mode Switcher */}
-          <div className="card space-y-3">
-            <label className="text-sm font-bold text-[#1B365D] flex items-center gap-1.5">
-              <span>1. Choose Consultation Mode</span>
-            </label>
-            <div className="grid sm:grid-cols-2 gap-3.5">
+          <PatientIcon name="alert" className="h-4 w-4 shrink-0 text-rose-600" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {/* STEP 1: DOCTOR & SLOT */}
+      {step === 1 && (
+        <div className="space-y-5">
+          {/* Mode */}
+          <section className="card space-y-3">
+            <h2 className="text-sm font-semibold text-slate-900">1. Consultation mode</h2>
+            <div className="grid sm:grid-cols-2 gap-3">
               {MODES.map((m) => {
                 const isSelected = mode === m.value;
                 return (
@@ -540,82 +602,82 @@ export default function BookAppointment() {
                     key={m.value}
                     type="button"
                     onClick={() => setMode(m.value)}
-                    className={`p-4 rounded-2xl border-2 text-left transition-all flex items-start gap-3.5 cursor-pointer relative ${
+                    className={`rounded-xl border p-4 text-left transition-colors flex items-start gap-3 cursor-pointer ${
                       isSelected
-                        ? 'border-[#CAA067] bg-[#FAF3EC] shadow-xs'
-                        : 'border-slate-200 hover:border-slate-300 bg-white'
+                        ? 'border-teal-600 bg-teal-50/40 ring-1 ring-teal-600/20'
+                        : 'border-slate-200 bg-white hover:border-slate-300'
                     }`}
                   >
                     <div
-                      className={`p-2.5 rounded-xl shrink-0 ${
-                        isSelected ? 'bg-[#CAA067] text-white' : 'bg-slate-100 text-slate-600'
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                        isSelected ? 'bg-teal-700 text-white' : 'bg-slate-100 text-slate-600'
                       }`}
                     >
-                      {m.icon}
+                      <PatientIcon name={m.icon} className="h-4 w-4" />
                     </div>
-                    <div className="flex-1 min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-extrabold text-sm sm:text-base text-[#1B365D]">{m.title}</span>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-[#E8DACB] text-[#CAA067]">
+                        <span className="text-sm font-semibold text-slate-900">{m.title}</span>
+                        <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
                           {m.badge}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">{m.desc}</p>
+                      <p className="mt-1 text-xs text-slate-500 leading-relaxed">{m.desc}</p>
                     </div>
                   </button>
                 );
               })}
             </div>
-          </div>
+          </section>
 
-          {/* Speciality Filter Pills */}
-          <div className="card space-y-3">
+          {/* Speciality Filter */}
+          <section className="card space-y-3">
             <div className="flex items-center justify-between">
-              <label className="text-sm font-bold text-[#1B365D]">2. Select Medical Speciality</label>
-              <span className="text-xs text-slate-400 font-medium">Filter doctors</span>
+              <h2 className="text-sm font-semibold text-slate-900">2. Speciality</h2>
+              <span className="text-xs text-slate-400">Filter by department</span>
             </div>
-            <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-thin">
+            <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
               <button
                 type="button"
                 onClick={() => setSpecialityId('')}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors shrink-0 cursor-pointer border ${
                   specialityId === ''
-                    ? 'bg-[#1B365D] text-white shadow-2xs'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    ? 'bg-teal-700 border-teal-700 text-white'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                🩺 All Specialities
+                All specialities
               </button>
               {specialities.map((s) => (
                 <button
                   key={s.id}
                   type="button"
                   onClick={() => setSpecialityId(s.id)}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors shrink-0 cursor-pointer border ${
                     specialityId === s.id
-                      ? 'bg-[#CAA067] text-white shadow-2xs'
-                      : 'bg-[#FAF3EC] text-[#1B365D] border border-[#F0E5DA] hover:bg-[#F2E5D8]'
+                      ? 'bg-teal-700 border-teal-700 text-white'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                   }`}
                 >
                   {s.name}
                 </button>
               ))}
             </div>
-          </div>
+          </section>
 
-          {/* Doctor Selection Cards */}
-          <div className="card space-y-3">
+          {/* Doctor Selection */}
+          <section className="card space-y-3">
             <div className="flex items-center justify-between">
-              <label className="text-sm font-bold text-[#1B365D]">3. Choose Specialist Doctor *</label>
-              <span className="text-xs text-slate-500 font-medium">
-                {doctors.length} {doctors.length === 1 ? 'Doctor' : 'Doctors'} Available
+              <h2 className="text-sm font-semibold text-slate-900">3. Select doctor</h2>
+              <span className="text-xs text-slate-500 tabular-nums">
+                {doctors.length} {doctors.length === 1 ? 'doctor' : 'doctors'}
               </span>
             </div>
 
             {doctors.length === 0 ? (
-              <p className="text-sm text-slate-400 py-4 text-center">No doctors found for this speciality.</p>
+              <p className="py-6 text-center text-sm text-slate-500">No doctors found for this speciality.</p>
             ) : (
-              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {doctors.map((d) => {
                   const isSelected = doctorId === d.id;
                   const feeToDisplay = mode === 'IN_CLINIC' ? d.clinicFee || d.fee : d.fee;
@@ -623,6 +685,7 @@ export default function BookAppointment() {
 
                   const handleSelectNextSlot = (e, slot) => {
                     e.stopPropagation();
+                    pendingSlotIdRef.current = slot.id;
                     setDoctorId(d.id);
                     if (slot.mode) setMode(slot.mode);
                     const slotDate = new Date(slot.start);
@@ -635,48 +698,53 @@ export default function BookAppointment() {
                     <div
                       key={d.id}
                       onClick={() => setDoctorId(d.id)}
-                      className={`p-4 rounded-2xl border-2 text-left cursor-pointer transition-all relative flex flex-col justify-between ${
+                      className={`rounded-xl border p-4 text-left cursor-pointer transition-colors flex flex-col justify-between gap-3 ${
                         isSelected
-                          ? 'border-[#CAA067] bg-[#FAF3EC] shadow-sm ring-2 ring-[#CAA067]/20'
-                          : 'border-slate-200 hover:border-[#CAA067]/50 bg-white'
+                          ? 'border-teal-600 bg-teal-50/35 ring-1 ring-teal-600/20'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
                       }`}
                     >
-                      <div className="space-y-2">
+                      <div className="space-y-2.5">
                         <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2.5">
-                            <div className="w-11 h-11 rounded-full bg-gradient-to-tr from-[#FAF3EC] to-white border border-[#E8DACB] flex items-center justify-center font-bold text-sm text-[#1B365D] shadow-2xs">
-                              👨‍⚕️
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-teal-50 border border-teal-100 text-xs font-semibold text-teal-800">
+                              {getInitials(d.name, 'DR')}
                             </div>
-                            <div>
-                              <div className="font-extrabold text-sm text-[#1B365D] leading-tight line-clamp-1">{d.name}</div>
-                              <div className="text-xs text-[#CAA067] font-semibold">{d.speciality}</div>
+                            <div className="min-w-0">
+                              <div className="truncate text-sm font-semibold text-slate-900">{d.name}</div>
+                              <div className="truncate text-xs font-medium text-teal-700">{d.speciality}</div>
                             </div>
                           </div>
-                          <span className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded-lg shrink-0">
-                            ★ {d.rating || '4.9'}
-                          </span>
+                          {d.rating && (
+                            <span className="inline-flex items-center gap-1 rounded bg-amber-50 border border-amber-200/70 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 shrink-0 tabular-nums">
+                              <PatientIcon name="star" className="h-3 w-3" />
+                              {d.rating}
+                            </span>
+                          )}
                         </div>
 
-                        <div className="text-[11.5px] text-slate-500 space-y-0.5 pt-1 border-t border-slate-100">
-                          <div>⏳ {d.experienceYrs || '10+'} yrs experience</div>
-                          <div>🗣️ {(d.languages || []).slice(0, 2).join(', ') || 'English, Hindi'}</div>
+                        <div className="border-t border-slate-100 pt-2 text-xs text-slate-500 space-y-0.5">
+                          <p>{d.experienceYrs || '10+'} yrs experience</p>
+                          <p className="truncate">{(d.languages || []).slice(0, 2).join(', ') || 'English'}</p>
                         </div>
 
                         {nextSlot && (
                           <button
                             type="button"
                             onClick={(e) => handleSelectNextSlot(e, nextSlot)}
-                            className="w-full mt-1.5 py-1.5 px-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-bold flex items-center justify-between transition-colors"
+                            className="w-full rounded-lg border border-teal-200/80 bg-white hover:bg-teal-50 px-2.5 py-1.5 text-[11px] font-medium text-teal-800 flex items-center justify-between transition-colors cursor-pointer tabular-nums"
                           >
-                            <span>⚡ Next Available</span>
-                            <span>{new Date(nextSlot.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                            <span>Next available</span>
+                            <span className="font-semibold">
+                              {new Date(nextSlot.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            </span>
                           </button>
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between pt-3 mt-2 border-t border-slate-100/80">
-                        <span className="text-xs text-slate-500">Consultation Fee</span>
-                        <span className="text-sm font-black text-slate-900 font-display">
+                      <div className="flex items-center justify-between border-t border-slate-100 pt-2.5">
+                        <span className="text-xs text-slate-500">Fee</span>
+                        <span className="text-sm font-semibold text-slate-900 tabular-nums">
                           ₹{Number(feeToDisplay || 0).toFixed(0)}
                         </span>
                       </div>
@@ -685,22 +753,22 @@ export default function BookAppointment() {
                 })}
               </div>
             )}
-          </div>
+          </section>
 
-          {/* 14-Day Date Strip Picker */}
-          <div className="card space-y-3">
-            <div className="flex items-center justify-between">
-              <label className="text-sm font-bold text-[#1B365D]">4. Select Consultation Date *</label>
+          {/* Date Picker */}
+          <section className="card space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-slate-900">4. Select date</h2>
               <input
                 type="date"
                 min={nextDays[0]?.dateStr}
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                className="text-xs bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-slate-700 focus:outline-none"
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 focus:outline-none focus:border-teal-600"
               />
             </div>
 
-            <div className="flex gap-2.5 overflow-x-auto pb-2 scrollbar-thin">
+            <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
               {nextDays.map((d) => {
                 const isSelected = date === d.dateStr;
                 return (
@@ -708,172 +776,118 @@ export default function BookAppointment() {
                     key={d.dateStr}
                     type="button"
                     onClick={() => setDate(d.dateStr)}
-                    className={`py-3 px-3.5 rounded-2xl border-2 text-center transition-all shrink-0 cursor-pointer min-w-[76px] ${
+                    className={`min-w-[74px] shrink-0 rounded-xl border py-2.5 px-3 text-center transition-colors cursor-pointer ${
                       isSelected
-                        ? 'bg-[#CAA067] border-[#CAA067] text-white shadow-xs scale-[1.02]'
-                        : 'bg-white border-slate-200 hover:border-slate-300 text-slate-700'
+                        ? 'border-teal-700 bg-teal-700 text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
                     }`}
                   >
-                    <div className="text-[11px] font-bold uppercase tracking-wider opacity-90">{d.dayName}</div>
-                    <div className="text-lg font-black my-0.5">{d.dayNum}</div>
-                    <div className="text-[10px] font-semibold opacity-80">{d.monthName}</div>
+                    <div className="text-[11px] font-medium opacity-85">{d.dayName}</div>
+                    <div className="my-0.5 text-base font-semibold tabular-nums">{d.dayNum}</div>
+                    <div className="text-[11px] opacity-80">{d.monthName}</div>
                   </button>
                 );
               })}
             </div>
-          </div>
+          </section>
 
-          {/* Time Categorized Slot Grid */}
-          <div className="card space-y-4">
+          {/* Time Slots */}
+          <section className="card space-y-4">
             <div className="flex items-center justify-between">
-              <label className="text-sm font-bold text-[#1B365D]">5. Select Available Time Slot *</label>
+              <h2 className="text-sm font-semibold text-slate-900">5. Available time slots</h2>
               {slots.length > 0 && (
-                <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
-                  ● {slots.length} Slots Available
+                <span className="rounded-md bg-teal-50 border border-teal-200/70 px-2 py-0.5 text-xs font-medium text-teal-800 tabular-nums">
+                  {slots.length} available
                 </span>
               )}
             </div>
 
             {!doctorId ? (
-              <p className="text-sm text-slate-400 py-4 text-center">Please select a doctor to load available time slots.</p>
+              <p className="py-4 text-center text-sm text-slate-500">Select a doctor above to view available time slots.</p>
             ) : slotsLoading ? (
-              <div className="p-8 text-center space-y-2">
-                <div className="w-8 h-8 border-3 border-[#CAA067] border-t-transparent rounded-full animate-spin mx-auto" />
-                <p className="text-xs text-slate-500 font-medium">Checking live doctor availability...</p>
+              <div className="py-8 text-center space-y-2">
+                <div className="w-6 h-6 border-2 border-teal-700 border-t-transparent rounded-full animate-spin mx-auto" />
+                <p className="text-xs text-slate-500">Checking doctor availability…</p>
               </div>
             ) : slots.length === 0 ? (
-              <div className="bg-[#FAF3EC] border border-[#F0E5DA] rounded-2xl p-6 text-center space-y-3">
-                <p className="text-sm font-bold text-slate-700">No time slots available on this selected date.</p>
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-6 text-center space-y-3">
+                <p className="text-sm font-medium text-slate-800">No time slots available on this date.</p>
                 <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                  The doctor might be fully booked or off on this date. You can select another date from the strip above.
+                  The doctor may be fully booked or off on this date. Choose another date above.
                 </p>
                 {selectedDoctor?.nextAvailableSlot ? (
-                  <div className="pt-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const slot = selectedDoctor.nextAvailableSlot;
-                        if (slot.mode) setMode(slot.mode);
-                        const slotDate = new Date(slot.start);
-                        const dateStr = `${slotDate.getFullYear()}-${String(slotDate.getMonth() + 1).padStart(2, '0')}-${String(slotDate.getDate()).padStart(2, '0')}`;
-                        setDate(dateStr);
-                        setSlotId(slot.id);
-                      }}
-                      className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition-colors inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
-                    >
-                      <span>⚡ Jump to Next Available Slot (
-                        {new Date(selectedDoctor.nextAvailableSlot.start).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} at {new Date(selectedDoctor.nextAvailableSlot.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      )</span>
-                      <span>→</span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const slot = selectedDoctor.nextAvailableSlot;
+                      pendingSlotIdRef.current = slot.id;
+                      if (slot.mode) setMode(slot.mode);
+                      const slotDate = new Date(slot.start);
+                      const dateStr = `${slotDate.getFullYear()}-${String(slotDate.getMonth() + 1).padStart(2, '0')}-${String(slotDate.getDate()).padStart(2, '0')}`;
+                      setDate(dateStr);
+                      setSlotId(slot.id);
+                    }}
+                    className="btn-primary text-xs"
+                  >
+                    Jump to next available slot
+                  </button>
                 ) : nextDays[1] ? (
                   <button
                     type="button"
                     onClick={() => setDate(nextDays[1].dateStr)}
-                    className="bg-[#CAA067] hover:bg-[#B88F55] text-white text-xs font-bold px-4 py-2 rounded-xl transition-colors inline-block cursor-pointer"
+                    className="btn-secondary text-xs"
                   >
-                    Check Tomorrow&apos;s Availability →
+                    Check tomorrow&apos;s availability
                   </button>
                 ) : null}
               </div>
             ) : (
               <div className="space-y-4">
-                {/* Morning Slots */}
-                {categorizedSlots.morning.length > 0 && (
-                  <div className="space-y-2">
-                    <div className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                      <span>🌅</span> <span>Morning (08:00 AM – 12:00 PM)</span>
-                    </div>
-                    <div className="flex flex-wrap gap-2.5">
-                      {categorizedSlots.morning.map((s) => {
-                        const isSelected = slotId === s.id;
-                        return (
-                          <button
-                            key={s.id}
-                            type="button"
-                            onClick={() => setSlotId(s.id)}
-                            className={`px-4 py-2.5 rounded-xl border text-sm font-bold transition-all cursor-pointer ${
-                              isSelected
-                                ? 'bg-[#CAA067] border-[#CAA067] text-white shadow-xs'
-                                : 'bg-white border-slate-200 hover:border-[#CAA067] text-slate-800'
-                            }`}
-                          >
-                            {new Date(s.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Afternoon Slots */}
-                {categorizedSlots.afternoon.length > 0 && (
-                  <div className="space-y-2">
-                    <div className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                      <span>☀️</span> <span>Afternoon (12:00 PM – 05:00 PM)</span>
-                    </div>
-                    <div className="flex flex-wrap gap-2.5">
-                      {categorizedSlots.afternoon.map((s) => {
-                        const isSelected = slotId === s.id;
-                        return (
-                          <button
-                            key={s.id}
-                            type="button"
-                            onClick={() => setSlotId(s.id)}
-                            className={`px-4 py-2.5 rounded-xl border text-sm font-bold transition-all cursor-pointer ${
-                              isSelected
-                                ? 'bg-[#CAA067] border-[#CAA067] text-white shadow-xs'
-                                : 'bg-white border-slate-200 hover:border-[#CAA067] text-slate-800'
-                            }`}
-                          >
-                            {new Date(s.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Evening Slots */}
-                {categorizedSlots.evening.length > 0 && (
-                  <div className="space-y-2">
-                    <div className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                      <span>🌙</span> <span>Evening (05:00 PM – 09:00 PM)</span>
-                    </div>
-                    <div className="flex flex-wrap gap-2.5">
-                      {categorizedSlots.evening.map((s) => {
-                        const isSelected = slotId === s.id;
-                        return (
-                          <button
-                            key={s.id}
-                            type="button"
-                            onClick={() => setSlotId(s.id)}
-                            className={`px-4 py-2.5 rounded-xl border text-sm font-bold transition-all cursor-pointer ${
-                              isSelected
-                                ? 'bg-[#CAA067] border-[#CAA067] text-white shadow-xs'
-                                : 'bg-white border-slate-200 hover:border-[#CAA067] text-slate-800'
-                            }`}
-                          >
-                            {new Date(s.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                {[
+                  { key: 'morning', icon: 'sunrise', label: 'Morning (8:00 AM – 12:00 PM)', list: categorizedSlots.morning },
+                  { key: 'afternoon', icon: 'sun', label: 'Afternoon (12:00 PM – 5:00 PM)', list: categorizedSlots.afternoon },
+                  { key: 'evening', icon: 'moon', label: 'Evening (5:00 PM – 9:00 PM)', list: categorizedSlots.evening },
+                ].map(
+                  (section) =>
+                    section.list.length > 0 && (
+                      <div key={section.key} className="space-y-2">
+                        <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
+                          <PatientIcon name={section.icon} className="h-3.5 w-3.5 text-slate-400" />
+                          <span>{section.label}</span>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {section.list.map((s) => {
+                            const isSelected = slotId === s.id;
+                            return (
+                              <button
+                                key={s.id}
+                                type="button"
+                                onClick={() => setSlotId(s.id)}
+                                className={`rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
+                                  isSelected
+                                    ? 'border-teal-700 bg-teal-700 text-white'
+                                    : 'border-slate-200 bg-white text-slate-800 hover:border-teal-600'
+                                }`}
+                              >
+                                {new Date(s.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )
                 )}
               </div>
             )}
-          </div>
+          </section>
 
-          {/* Continue Action Button */}
-          <div className="flex items-center justify-between pt-2">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
             <div>
               {selectedDoctor && selectedSlot && (
-                <p className="text-sm text-slate-600 font-medium">
-                  Selected: <strong className="text-slate-900">{selectedDoctor?.name}</strong> at{' '}
-                  <strong className="text-[#CAA067]">
-                    {selectedSlot?.start && new Date(selectedSlot.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                <p className="text-sm text-slate-600 tabular-nums">
+                  Selected: <strong className="font-semibold text-slate-900">{selectedDoctor.name}</strong> at{' '}
+                  <strong className="font-semibold text-teal-700">
+                    {new Date(selectedSlot.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                   </strong>
                 </p>
               )}
@@ -882,28 +896,21 @@ export default function BookAppointment() {
               type="button"
               disabled={!step1Complete}
               onClick={() => setStep(2)}
-              className="bg-[#CAA067] hover:bg-[#B88F55] disabled:opacity-50 text-white font-bold px-8 py-3.5 rounded-xl shadow-xs transition-all cursor-pointer flex items-center gap-2"
+              className="btn-primary px-6 py-2.5 self-end sm:self-auto"
             >
-              <span>Next: Health Details</span>
-              <span>→</span>
+              <span>Continue to symptoms</span>
+              <PatientIcon name="arrowRight" className="h-4 w-4" />
             </button>
           </div>
-        </motion.div>
+        </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* STEP 2: HEALTH PROBLEM & DOCUMENTS                                        */}
-      {/* ========================================================================= */}
+      {/* STEP 2: SYMPTOMS & DOCUMENTS */}
       {step === 2 && (
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="space-y-6"
-        >
+        <div className="space-y-5">
           <div className="card space-y-5">
-            {/* Quick Category Suggestion Tags */}
             <div className="space-y-2.5">
-              <label className="text-sm font-bold text-[#1B365D]">Quick Problem Categories (Optional)</label>
+              <label className="label">Common reasons for visit (optional)</label>
               <div className="flex flex-wrap gap-2">
                 {QUICK_SYMPTOM_TAGS.map((t) => {
                   const isSelected = category === t.category;
@@ -912,10 +919,10 @@ export default function BookAppointment() {
                       key={t.label}
                       type="button"
                       onClick={() => setCategory(isSelected ? '' : t.category)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
                         isSelected
-                          ? 'bg-[#CAA067] border-[#CAA067] text-white shadow-2xs'
-                          : 'bg-[#FAF3EC] border-[#F0E5DA] text-slate-700 hover:bg-[#F2E5D8]'
+                          ? 'bg-teal-700 border-teal-700 text-white'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                       }`}
                     >
                       {t.label}
@@ -925,145 +932,217 @@ export default function BookAppointment() {
               </div>
             </div>
 
-            {/* Problem Category Input */}
             <div>
-              <label className="label">Problem Category / Title</label>
+              <label className="label" htmlFor="booking-category">Visit category</label>
               <input
+                id="booking-category"
                 className="input"
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                placeholder="e.g. Acute Fever, Skin Allergy, General Checkup"
+                placeholder="e.g. Fever, Skin rash, General checkup"
               />
             </div>
 
-            {/* Describe Problem */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="label !mb-0">Describe your symptoms &amp; health concerns *</label>
-                <span className="text-xs text-slate-400 font-medium">{symptoms.length}/500</span>
+                <label className="label !mb-0" htmlFor="booking-symptoms">Describe your symptoms *</label>
+                <span className="text-xs text-slate-400 tabular-nums">{symptoms.length}/500</span>
               </div>
               <textarea
+                id="booking-symptoms"
                 className="input"
                 rows={4}
                 maxLength={500}
                 value={symptoms}
                 onChange={(e) => setSymptoms(e.target.value)}
-                placeholder="Please describe symptoms, when they started, severity, and any ongoing medications..."
+                placeholder="Describe symptoms, when they started, severity, and any current medications..."
               />
             </div>
 
-            {/* File Upload Area */}
             <div>
-              <label className="label">Attach Medical Reports / Lab Test Scans (Optional, &lt; 4 MB)</label>
-              <div className="rounded-2xl border-2 border-dashed border-[#E8DACB] bg-[#FAF3EC]/50 p-6 text-center hover:bg-[#FAF3EC] transition-colors relative">
+              <label className="label">Attach medical reports or scans (optional, max 4 MB)</label>
+              <div className="relative rounded-xl border border-dashed border-slate-300 bg-slate-50/60 p-6 text-center hover:border-teal-500 hover:bg-teal-50/25 transition-colors">
                 <input
                   type="file"
                   onChange={onFileChange}
                   accept=".pdf,.png,.jpg,.jpeg"
                   className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                 />
-                <div className="space-y-2">
-                  <div className="w-10 h-10 rounded-full bg-white border border-[#E8DACB] text-[#CAA067] flex items-center justify-center mx-auto text-lg shadow-2xs">
-                    📁
+                <div className="space-y-1.5">
+                  <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500">
+                    <PatientIcon name="upload" className="h-4 w-4" />
                   </div>
-                  <div className="text-xs sm:text-sm font-bold text-[#1B365D]">
+                  <div className="text-sm font-medium text-slate-800">
                     {file ? (
-                      <span className="text-emerald-700 font-extrabold">Attached: {file.name} ({(file.size / 1024).toFixed(0)} KB)</span>
+                      <span className="text-teal-700">
+                        Attached: {file.name} ({(file.size / 1024).toFixed(0)} KB)
+                      </span>
                     ) : (
-                      'Click or drag PDF, JPG, or PNG files here'
+                      'Click or drag a PDF, JPG, or PNG file'
                     )}
                   </div>
-                  <p className="text-[11px] text-slate-500">Supports PDF, PNG, JPG up to 4MB</p>
+                  <p className="text-xs text-slate-500">PDF, PNG, or JPG up to 4 MB</p>
                 </div>
               </div>
-              {fileError && <p className="text-xs text-red-600 mt-1.5 font-medium">{fileError}</p>}
+              {fileError && <p className="mt-1.5 text-xs font-medium text-rose-600">{fileError}</p>}
             </div>
+
+            {libraryReports.length > 0 && (
+              <div className="space-y-2.5 border-t border-slate-100 pt-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <label className="label !mb-0">
+                      Or share from {activePatient.name}&apos;s report library
+                    </label>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Reuse existing reports without uploading again. Only checked reports are shared with this doctor.
+                    </p>
+                  </div>
+                  {selectedReportIds.length > 0 && (
+                    <span className="rounded-md bg-teal-50 border border-teal-200/70 px-2 py-0.5 text-xs font-medium text-teal-800 shrink-0 tabular-nums">
+                      {selectedReportIds.length} selected
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-2">
+                  {libraryReports.map((report) => {
+                    const checked = selectedReportIds.includes(report.id);
+                    return (
+                      <label
+                        key={report.id}
+                        className={`flex items-start gap-2.5 rounded-xl border p-3 text-xs cursor-pointer transition-colors ${
+                          checked
+                            ? 'border-teal-600 bg-teal-50/40'
+                            : 'border-slate-200 bg-white hover:border-slate-300'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleSelectedReport(report.id)}
+                          className="mt-0.5 h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <span className="block truncate font-semibold text-slate-900">{report.title}</span>
+                          <span className="block text-[11px] text-slate-500 tabular-nums">
+                            {report.category}
+                            {report.docDate ? ` · ${new Date(report.docDate).toLocaleDateString()}` : ''}
+                          </span>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Navigation Action Buttons */}
-          <div className="flex gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => setStep(1)}
-              className="btn-secondary flex-1 py-3"
-            >
-              ← Back: Doctor &amp; Slot
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
+            <button type="button" onClick={() => setStep(1)} className="btn-secondary w-full sm:w-auto">
+              <PatientIcon name="arrowLeft" className="h-4 w-4" />
+              <span>Back</span>
             </button>
             <button
               type="button"
               disabled={!step2Complete || !!fileError}
               onClick={() => setStep(3)}
-              className="btn-primary flex-1 py-3"
+              className="btn-primary w-full sm:w-auto px-5 sm:px-6"
             >
-              Next: Review &amp; Checkout →
+              <span>Review &amp; checkout</span>
+              <PatientIcon name="arrowRight" className="h-4 w-4" />
             </button>
           </div>
-        </motion.div>
+        </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* STEP 3: REVIEW, PROMO CODES & CHECKOUT                                     */}
-      {/* ========================================================================= */}
+      {/* STEP 3: REVIEW & CHECKOUT */}
       {step === 3 && (
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="space-y-6"
-        >
-          {/* Appointment Recap Card */}
-          <div className="card space-y-4">
-            <h2 className="text-base font-extrabold text-[#1B365D] border-b border-slate-100 pb-3 flex items-center justify-between">
-              <span>Appointment Summary</span>
-              <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-[#FAF3EC] text-[#CAA067] border border-[#F0E5DA]">
-                {mode === 'VIDEO' ? '📹 Video Consult' : '🏥 In-Clinic Visit'}
+        <div className="space-y-5">
+          <section className="card space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <h2 className="text-base font-semibold text-slate-900">Appointment summary</h2>
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700">
+                <PatientIcon name={mode === 'VIDEO' ? 'video' : 'clinic'} className="h-3.5 w-3.5 text-teal-700" />
+                <span>{mode === 'VIDEO' ? 'Video consultation' : 'In-clinic visit'}</span>
               </span>
-            </h2>
+            </div>
 
-            <div className="grid sm:grid-cols-2 gap-4 text-sm">
-              <div className="space-y-2.5 bg-slate-50 border border-slate-200/80 rounded-2xl p-4">
-                <div className="text-xs font-bold text-slate-400 uppercase">Specialist Doctor</div>
-                <div className="font-extrabold text-[#1B365D] text-base">{selectedDoctor?.name}</div>
-                <div className="text-xs text-[#CAA067] font-semibold">{selectedDoctor?.speciality}</div>
-                <div className="text-xs text-slate-500">Reg No: {selectedDoctor?.registrationNo || 'Verified'}</div>
+            <div className="grid sm:grid-cols-2 gap-3.5 text-sm">
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-1 min-w-0">
+                <div className="text-xs text-slate-500">Specialist</div>
+                <div className="font-semibold text-slate-900 break-words">{(checkoutAttempt?.doctor || selectedDoctor)?.name}</div>
+                <div className="text-xs font-medium text-teal-700">{(checkoutAttempt?.doctor || selectedDoctor)?.speciality}</div>
+                <div className="text-xs text-slate-500">
+                  Reg. {(checkoutAttempt?.doctor || selectedDoctor)?.registrationNo || 'Verified'}
+                </div>
               </div>
 
-              <div className="space-y-2.5 bg-slate-50 border border-slate-200/80 rounded-2xl p-4">
-                <div className="text-xs font-bold text-slate-400 uppercase">Consultation Timing</div>
-                <div className="font-extrabold text-slate-900 text-base">
-                  {selectedSlot && new Date(selectedSlot.start).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-1 min-w-0">
+                <div className="text-xs text-slate-500">Schedule</div>
+                <div className="font-semibold text-slate-900 tabular-nums">
+                  {(checkoutAttempt?.slot || selectedSlot) &&
+                    new Date((checkoutAttempt?.slot || selectedSlot).start).toLocaleDateString('en-US', {
+                      weekday: 'short',
+                      month: 'short',
+                      day: 'numeric',
+                      year: 'numeric',
+                    })}
                 </div>
-                <div className="text-sm font-bold text-[#CAA067]">
-                  {selectedSlot && new Date(selectedSlot.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                <div className="text-xs font-semibold text-teal-700 tabular-nums">
+                  {(checkoutAttempt?.slot || selectedSlot) &&
+                    new Date((checkoutAttempt?.slot || selectedSlot).start).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
                 </div>
-                <div className="text-xs text-slate-500">Patient: {activePatient?.name || 'Patient'}</div>
+                <div className="text-xs text-slate-500 break-words">
+                  Patient: {(checkoutAttempt?.patient || activePatient)?.name || 'Patient'}
+                </div>
               </div>
             </div>
 
             {symptoms && (
-              <div className="bg-[#FAF3EC]/60 border border-[#F0E5DA] rounded-xl p-3.5 text-xs text-slate-700">
-                <span className="font-bold text-slate-900">Symptoms noted: </span>
+              <div className="rounded-lg border border-slate-200/70 bg-slate-50/60 p-3.5 text-xs text-slate-700 break-words">
+                <span className="font-semibold text-slate-900">Symptoms: </span>
                 <span>{symptoms}</span>
               </div>
             )}
-          </div>
 
-          {/* Promo Code Voucher Box */}
-          <div className="card space-y-4">
-            <label className="text-sm font-bold text-[#1B365D]">Have a Promo Code?</label>
+            {(file || selectedReportIds.length > 0) && (
+              <div className="rounded-lg border border-slate-200/70 bg-slate-50/60 p-3.5 text-xs text-slate-700 space-y-1">
+                <span className="font-semibold text-slate-900 block">Reports to share with this visit:</span>
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  {file && (
+                    <span className="max-w-full truncate rounded bg-white border border-slate-200 px-2 py-0.5 font-medium text-slate-800">
+                      {file.name} (new upload)
+                    </span>
+                  )}
+                  {selectedReportIds.map((rid) => {
+                    const rep = libraryReports.find((r) => r.id === rid);
+                    return rep ? (
+                      <span key={rid} className="max-w-full truncate rounded bg-teal-50 border border-teal-200/70 px-2 py-0.5 font-medium text-teal-900">
+                        {rep.title} (from library)
+                      </span>
+                    ) : null;
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
 
-            <div className="flex gap-2.5">
+          <fieldset disabled={busy || Boolean(checkoutAttempt)} className="card space-y-4">
+            <legend className="text-sm font-semibold text-slate-900">Promo code</legend>
+
+            <div className="flex gap-2">
               <input
-                className="input flex-1 uppercase font-bold tracking-wider"
+                className="input min-w-0 flex-1 uppercase font-medium tracking-wide"
                 value={promoCode}
                 onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
-                placeholder="Enter promo code (e.g. WELCOME10)"
+                placeholder="Enter promo code"
               />
               {appliedPromo ? (
-                <button
-                  type="button"
-                  onClick={handleRemovePromo}
-                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors"
-                >
+                <button type="button" onClick={handleRemovePromo} className="btn-secondary text-xs shrink-0">
                   Remove
                 </button>
               ) : (
@@ -1071,44 +1150,42 @@ export default function BookAppointment() {
                   type="button"
                   onClick={() => handleApplyPromo()}
                   disabled={!promoCode.trim()}
-                  className="px-5 py-2 rounded-xl bg-[#1B365D] hover:bg-[#023165] disabled:opacity-50 text-white text-xs font-bold transition-colors"
+                  className="btn-secondary text-xs shrink-0"
                 >
                   Apply
                 </button>
               )}
             </div>
 
-            {/* Promo Status Feedback */}
             {promoState === 'valid' && (
-              <div className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2 flex items-center justify-between">
-                <span>✓ Promo code &apos;{appliedPromo}&apos; applied successfully!</span>
-                <span>Saved ₹{Number(feeInfo?.discountAmount || 0).toFixed(0)}</span>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-teal-200 bg-teal-50/70 px-3.5 py-2 text-xs font-medium text-teal-800">
+                <span>Promo &apos;{appliedPromo}&apos; applied</span>
+                <span className="tabular-nums">Saved ₹{Number(feeInfo?.discountAmount || 0).toFixed(0)}</span>
               </div>
             )}
             {promoState === 'invalid' && (
-              <p className="text-xs font-semibold text-red-600">This promo code is invalid or not applicable.</p>
+              <p className="text-xs text-rose-600">This promo code is invalid or not applicable.</p>
             )}
             {promoState === 'expired' && (
-              <p className="text-xs font-semibold text-red-600">This promo code has expired.</p>
+              <p className="text-xs text-rose-600">This promo code has expired.</p>
             )}
 
-            {/* Available Suggested Coupons */}
-            <div className="space-y-2 pt-1 border-t border-slate-100">
-              <span className="text-xs text-slate-400 font-medium">Available Coupons for you:</span>
+            <div className="border-t border-slate-100 pt-3 space-y-2">
+              <span className="text-xs text-slate-500">Available offers</span>
               <div className="grid sm:grid-cols-2 gap-2.5">
                 {SUGGESTED_PROMOS.map((sp) => (
                   <div
                     key={sp.code}
-                    className="flex items-center justify-between p-2.5 rounded-xl border border-dashed border-[#E8DACB] bg-[#FAF3EC]/40"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50/60 px-3 py-2.5"
                   >
-                    <div>
-                      <div className="text-xs font-black text-[#1B365D] tracking-wider">{sp.code}</div>
-                      <div className="text-[10.5px] text-slate-500">{sp.desc}</div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-900 tracking-wide truncate">{sp.code}</div>
+                      <div className="text-[11px] text-slate-500">{sp.desc}</div>
                     </div>
                     <button
                       type="button"
                       onClick={() => handleApplyPromo(sp.code)}
-                      className="text-xs font-bold text-[#CAA067] hover:underline"
+                      className="text-xs font-semibold text-teal-700 hover:underline cursor-pointer shrink-0"
                     >
                       Apply
                     </button>
@@ -1116,72 +1193,78 @@ export default function BookAppointment() {
                 ))}
               </div>
             </div>
-          </div>
+          </fieldset>
 
-          {/* Transparent Price Breakdown */}
-          {feeInfo && (
-            <div className="card space-y-3 bg-gradient-to-br from-[#FAF3EC] to-white border-[#F0E5DA]">
-              <h3 className="text-sm font-extrabold text-[#1B365D]">Payment Breakdown</h3>
-              <div className="space-y-2 text-sm text-slate-600">
+          {checkoutQuote && (
+            <section className="card space-y-3">
+              <h3 className="text-sm font-semibold text-slate-900">Payment summary</h3>
+              <div className="space-y-2 text-sm text-slate-600 tabular-nums">
                 <div className="flex justify-between">
-                  <span>Doctor Consultation Fee</span>
-                  <span className="font-bold text-slate-900">₹{Number(feeInfo.fee || 0).toFixed(2)}</span>
+                  <span>Consultation fee</span>
+                  <span className="font-medium text-slate-900">₹{Number(checkoutQuote.fee || 0).toFixed(2)}</span>
                 </div>
-                {feeInfo.discountAmount > 0 && (
-                  <div className="flex justify-between text-emerald-600 font-bold">
-                    <span>Promo Discount ({appliedPromo})</span>
-                    <span>- ₹{Number(feeInfo.discountAmount).toFixed(2)}</span>
+                {checkoutQuote.discountAmount > 0 && (
+                  <div className="flex justify-between text-teal-700 font-medium">
+                    <span>Promo discount ({appliedPromo})</span>
+                    <span>− ₹{Number(checkoutQuote.discountAmount).toFixed(2)}</span>
                   </div>
                 )}
-                <div className="flex justify-between text-slate-500 text-xs">
-                  <span>Platform &amp; Service Fee</span>
-                  <span className="text-emerald-700 font-bold">FREE</span>
+                <div className="flex justify-between text-xs text-slate-500">
+                  <span>Platform fee</span>
+                  <span className="font-medium text-teal-700">Free</span>
                 </div>
-                <div className="flex justify-between font-black text-lg text-[#1B365D] border-t border-[#E8DACB] pt-2 mt-1">
-                  <span>Total Payable</span>
-                  <span className="text-[#CAA067]">₹{Number(feeInfo.finalAmount || 0).toFixed(2)}</span>
+                <div className="flex justify-between border-t border-slate-100 pt-2.5 text-base font-semibold text-slate-900">
+                  <span>Total payable</span>
+                  <span className="text-teal-800">₹{Number(checkoutQuote.finalAmount || 0).toFixed(2)}</span>
                 </div>
               </div>
-            </div>
+            </section>
           )}
 
-          {/* Secure Checkout Actions */}
-          <div className="space-y-3 pt-2">
-            <div className="flex gap-3">
+          <div className="space-y-3">
+            <div className="flex flex-col sm:flex-row gap-3">
               <button
                 type="button"
                 onClick={() => setStep(2)}
-                className="btn-secondary flex-1 py-3.5"
+                disabled={busy || Boolean(checkoutAttempt)}
+                className="btn-secondary sm:w-36"
               >
-                ← Back
+                <PatientIcon name="arrowLeft" className="h-4 w-4" />
+                <span>Back</span>
               </button>
               <button
                 type="button"
                 disabled={!canBook}
                 onClick={submitBooking}
-                className="btn-primary flex-2 py-3.5 text-base font-bold shadow-md cursor-pointer flex items-center justify-center gap-2"
+                className="btn-primary flex-1 py-2.5"
               >
                 {busy ? (
                   <>
-                    <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    <span>Confirming Appointment...</span>
+                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    <span>Confirming appointment…</span>
                   </>
                 ) : (
                   <>
-                    <span>Confirm &amp; Book Appointment</span>
-                    <span>🔒</span>
+                    <PatientIcon name="lock" className="h-4 w-4" />
+                    <span>
+                      {checkoutAttempt?.paymentDetails
+                        ? 'Check payment status'
+                        : checkoutAttempt
+                        ? 'Resume payment'
+                        : 'Confirm & book appointment'}
+                    </span>
                   </>
                 )}
               </button>
             </div>
 
-            <p className="text-center text-[11px] text-slate-400 font-medium">
-              🔒 256-Bit SSL Encrypted &amp; HIPAA Compliant Teleconsultation
+            <p className="flex items-center justify-center gap-1.5 text-xs text-slate-400">
+              <PatientIcon name="shield" className="h-3.5 w-3.5" />
+              <span>Encrypted &amp; private teleconsultation checkout</span>
             </p>
           </div>
-        </motion.div>
+        </div>
       )}
     </div>
   );
 }
-

@@ -25,20 +25,26 @@ export default function AppointmentsPanel() {
     load();
   }, [status]);
 
-  const cancel = async (id) => {
+  const cancel = async (appointment) => {
+    const retry = appointment.status === 'CANCELLED';
     const ok = await confirm({
-      title: 'Cancel this appointment?',
-      message: 'The patient will be notified and, if already paid, refunded automatically.',
-      confirmLabel: 'Cancel appointment',
+      title: retry ? 'Check or retry this refund?' : 'Cancel this appointment?',
+      message: retry ? 'The payment provider will be checked before any new refund is submitted.'
+        : 'This closes the consultation, releases the slot, and checks whether a refund is due.',
+      confirmLabel: retry ? 'Check refund' : 'Cancel appointment',
       danger: true,
     });
     if (!ok) return;
+    setBusyId(appointment.id);
     try {
-      await api.post(`/admin/appointments/${id}/cancel`);
-      toast.success('Appointment cancelled and slot released.');
-      load();
+      const { data } = await api.post(`/admin/appointments/${appointment.id}/cancel`);
+      const show = ['pending', 'manual', 'failed'].includes(data.refundStatus) ? toast.info : toast.success;
+      show(data.message);
     } catch (err) {
       toast.error(apiErrorMessage(err));
+    } finally {
+      await load();
+      setBusyId(null);
     }
   };
 
@@ -64,7 +70,12 @@ export default function AppointmentsPanel() {
   };
 
   const clearHistory = async () => {
-    const scopeLabel = status ? `past ${status.toLowerCase()}` : 'all past completed/cancelled/no-show';
+    const deletableStatus = ['COMPLETED', 'CANCELLED', 'NO_SHOW'].includes(status) ? status : null;
+    if (status && !deletableStatus) {
+      toast.error('Switch filter to All, Completed, Cancelled, or No-Show to clear past history.');
+      return;
+    }
+    const scopeLabel = deletableStatus ? `past ${deletableStatus.toLowerCase()}` : 'all past completed/cancelled/no-show';
     const ok = await confirm({
       title: 'Clear past appointment history?',
       message: `This permanently deletes every ${scopeLabel} appointment, along with its reports, prescriptions, documents and chats.\n\nThis cannot be undone.`,
@@ -74,7 +85,7 @@ export default function AppointmentsPanel() {
     if (!ok) return;
     setClearing(true);
     try {
-      const res = await api.post('/admin/appointments/clear-history');
+      const res = await api.post('/admin/appointments/clear-history', deletableStatus ? { status: deletableStatus } : {});
       await load();
       toast.success(`Removed ${res.data.deletedCount} past appointment${res.data.deletedCount === 1 ? '' : 's'}.`);
     } catch (err) {
@@ -84,14 +95,31 @@ export default function AppointmentsPanel() {
     }
   };
 
+  const copyPatientLink = (a) => {
+    const url = `${window.location.origin}/consultation/${a.id}`;
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(url);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    toast.success(`Joining link copied for ${a.patient?.name || 'Patient'}!`);
+  };
+
   return (
     <div className="card">
       <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
         <h2 className="font-semibold text-slate-800">
           Appointments ({appointments.length})
         </h2>
-        <div className="flex items-center gap-2">
-          <select className="input !w-48" value={status} onChange={(e) => setStatus(e.target.value)}>
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <select className="input flex-1 min-w-[140px] sm:w-48 sm:flex-none" value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="">All statuses</option>
             {['PENDING_PAYMENT', 'CONFIRMED', 'CANCELLED', 'COMPLETED', 'NO_SHOW'].map((s) => (
               <option key={s} value={s}>
@@ -100,7 +128,7 @@ export default function AppointmentsPanel() {
             ))}
           </select>
           <button
-            className="text-xs font-semibold text-red-600 hover:text-red-700 border border-red-200 rounded-lg px-3 py-2 disabled:opacity-40 transition-colors"
+            className="text-xs font-semibold text-red-600 hover:text-red-700 border border-red-200 rounded-lg px-3 py-2 disabled:opacity-40 transition-colors shrink-0 whitespace-nowrap"
             disabled={clearing}
             onClick={clearHistory}
             title="Permanently delete past completed/cancelled/no-show appointments"
@@ -113,17 +141,29 @@ export default function AppointmentsPanel() {
       <div className="space-y-2 max-h-[36rem] overflow-y-auto">
         {appointments.length === 0 && <p className="text-sm text-slate-400 p-4 text-center">No appointments match this filter.</p>}
         {appointments.map((a) => (
-          <div key={a.id} className="flex items-center justify-between text-sm border-b border-slate-100 pb-2.5 pt-1 gap-2">
+          <div key={a.id} className="flex flex-col sm:flex-row sm:items-center justify-between text-sm border-b border-slate-100 pb-2.5 pt-1 gap-2">
             <div className="min-w-0 flex-1">
               <div className="font-medium text-slate-800 truncate">
                 {a.patient?.name || 'Patient'} <span className="text-slate-400 font-normal">with</span> {a.doctor?.name || 'Doctor'}
               </div>
-              <div className="text-xs text-slate-400">
+              <div className="text-xs text-slate-400 break-words">
                 {new Date(a.slot?.start || a.createdAt).toLocaleString()} &middot; {a.mode || 'VIDEO'} &middot; Ref: #{a.id?.slice(0, 8)}
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-2 sm:shrink-0 flex-wrap sm:justify-end">
+              {a.mode === 'VIDEO' && a.status === 'CONFIRMED' && (
+                <button
+                  type="button"
+                  onClick={() => copyPatientLink(a)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-xs font-bold transition-colors cursor-pointer flex items-center gap-1"
+                  title="Copy Patient Video Joining Link"
+                >
+                  <span>📋</span>
+                  <span>Copy Joining Link</span>
+                </button>
+              )}
+
               {a.prescription && (
                 <button
                   type="button"
@@ -150,16 +190,17 @@ export default function AppointmentsPanel() {
                 {a.status}
               </span>
 
-              {a.status === 'CONFIRMED' && (
+              {(a.status === 'CONFIRMED' || a.payment?.refundRetryable) && (
                 <button
-                  className="text-red-600 text-xs font-medium hover:text-red-700 transition-colors"
-                  onClick={() => cancel(a.id)}
+                  className="text-red-600 text-xs font-medium hover:text-red-700 transition-colors disabled:opacity-40"
+                  disabled={busyId === a.id}
+                  onClick={() => cancel(a)}
                 >
-                  Cancel
+                  {a.payment?.refundRetryable ? 'Check or retry refund' : 'Cancel'}
                 </button>
               )}
 
-              {DELETABLE.includes(a.status) && (
+              {DELETABLE.includes(a.status) && !a.payment?.refundRetryable && (
                 <button
                   className="text-slate-400 hover:text-red-600 text-xs font-medium disabled:opacity-40 transition-colors"
                   disabled={busyId === a.id}

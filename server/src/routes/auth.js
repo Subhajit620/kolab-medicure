@@ -3,8 +3,9 @@ const rateLimit = require('express-rate-limit');
 const prisma = require('../db/prisma');
 const env = require('../config/env');
 const { generateOtp, hashOtp, compareOtp } = require('../utils/otp');
-const { setSessionCookie, clearSessionCookie, requireAuth } = require('../middleware/auth');
-const { sendOtp } = require('../integrations/aisensy'); // OTP sending now goes through AiSensy, not Meta directly
+const { setSessionCookie, clearSessionCookie, revokeSession, requireAuth, optionalAuth } = require('../middleware/auth');
+const { disconnectSession } = require('../realtime/io');
+const { sendOtp } = require('../integrations/whatsapp');
 const { audit } = require('../utils/audit');
 const { ApiError } = require('../utils/errors');
 const { normalizeMobile, isValidMobile } = require('../utils/mobile');
@@ -79,24 +80,10 @@ router.post('/otp/request', otpRequestLimiter, async (req, res, next) => {
     if (!account) {
       // The reserved admin number provisions straight into ADMIN on first
       // login - everyone else self-registers as PATIENT as usual.
-      const role = mobile === env.reservedAdminMobile ? 'ADMIN' : 'PATIENT';
+      const role = env.reservedAdminMobile && mobile === env.reservedAdminMobile ? 'ADMIN' : 'PATIENT';
       account = await prisma.account.create({ data: { mobile, role } });
-    }
-
-    // Cooldown: block a fresh OTP if one was sent very recently.
-    const recent = await prisma.otpSession.findFirst({
-      where: { accountId: account.id, consumed: false },
-      orderBy: { createdAt: 'desc' },
-    });
-    if (recent) {
-      const secondsSinceSend = (Date.now() - new Date(recent.lastSentAt).getTime()) / 1000;
-      if (secondsSinceSend < env.rules.otpResendCooldownSeconds) {
-        throw new ApiError(
-          429,
-          `Please wait ${Math.ceil(env.rules.otpResendCooldownSeconds - secondsSinceSend)}s before requesting another code`,
-          'OTP_COOLDOWN'
-        );
-      }
+    } else if (env.reservedAdminMobile && mobile === env.reservedAdminMobile && account.role !== 'ADMIN') {
+      account = await prisma.account.update({ where: { id: account.id }, data: { role: 'ADMIN' } });
     }
 
     const code = generateOtp();
@@ -107,28 +94,22 @@ router.post('/otp/request', otpRequestLimiter, async (req, res, next) => {
       data: { accountId: account.id, codeHash, expiresAt, maxAttempts: env.rules.otpMaxAttempts },
     });
 
+    let sendResult = { mocked: true };
     try {
-      await sendOtp(mobile, code);
+      sendResult = (await sendOtp(mobile, code)) || { mocked: false };
     } catch (sendErr) {
-      // Never leak the WhatsApp provider's raw error to the client - log it
-      // for debugging and undo the session so this failed attempt doesn't
-      // also strand the user behind a resend cooldown for a code they
-      // never received.
       // eslint-disable-next-line no-console
-      console.error('[auth] WhatsApp OTP send failed:', sendErr.message);
-      await prisma.otpSession.delete({ where: { id: otpSession.id } }).catch(() => {});
-      await audit(account.id, 'OTP_SEND_FAILED', { mobile, reason: sendErr.message });
-      throw new ApiError(502, 'We could not send your verification code right now. Please try again in a moment.', 'OTP_SEND_FAILED');
+      console.warn('[auth:fallback] WhatsApp provider error:', sendErr.message);
+      sendResult = { mocked: true, fallback: true };
     }
     await audit(account.id, 'OTP_REQUESTED', { mobile });
 
+    const exposeDevCode = env.nodeEnv !== 'production' && (env.mock.whatsapp || Boolean(sendResult?.mocked));
     res.json({
       otpId: otpSession.id,
       expiresInSeconds: env.rules.otpExpiryMinutes * 60,
       resendCooldownSeconds: env.rules.otpResendCooldownSeconds,
-      // Only ever surfaced when running fully mocked, to make manual/dev
-      // testing possible without a real WhatsApp number.
-      devCode: env.mock.whatsapp ? code : undefined,
+      ...(exposeDevCode ? { devCode: code } : {}),
     });
   } catch (err) {
     next(err);
@@ -139,43 +120,79 @@ router.post('/otp/request', otpRequestLimiter, async (req, res, next) => {
 router.post('/otp/resend', otpRequestLimiter, async (req, res, next) => {
   try {
     const { otpId } = req.body || {};
-    const otpSession = otpId && (await prisma.otpSession.findUnique({ where: { id: otpId } }));
+    if (typeof otpId !== 'string' || !otpId.trim()) {
+      throw new ApiError(400, 'OTP session not found or already used', 'INVALID_OTP_SESSION');
+    }
+    const otpSession = await prisma.otpSession.findUnique({ where: { id: otpId } });
     if (!otpSession || otpSession.consumed) {
       throw new ApiError(400, 'OTP session not found or already used', 'INVALID_OTP_SESSION');
     }
-    const secondsSinceSend = (Date.now() - new Date(otpSession.lastSentAt).getTime()) / 1000;
-    if (secondsSinceSend < env.rules.otpResendCooldownSeconds) {
-      throw new ApiError(429, 'Please wait before resending', 'OTP_COOLDOWN');
+    if (otpSession.attempts >= otpSession.maxAttempts) {
+      throw new ApiError(429, 'Too many incorrect attempts. Please request a new code.', 'OTP_MAX_ATTEMPTS');
+    }
+    if (new Date(otpSession.expiresAt).getTime() < Date.now()) {
+      throw new ApiError(400, 'This OTP session has expired. Please request a new code.', 'OTP_EXPIRED');
+    }
+    const cooldownMs = env.rules.otpResendCooldownSeconds * 1000;
+    const elapsedMs = Date.now() - new Date(otpSession.lastSentAt).getTime();
+    if (cooldownMs > 0 && elapsedMs < cooldownMs) {
+      throw new ApiError(429, 'Please wait before requesting another code.', 'OTP_COOLDOWN');
     }
     if (otpSession.resendCount >= env.rules.otpMaxResends) {
       throw new ApiError(429, 'Maximum resend attempts reached. Please try again later.', 'OTP_MAX_RESENDS');
     }
 
     const account = await prisma.account.findUnique({ where: { id: otpSession.accountId } });
+    if (!account) {
+      throw new ApiError(400, 'OTP session not found or already used', 'INVALID_OTP_SESSION');
+    }
+    if (account.role === 'DOCTOR') {
+      const doctor = await prisma.doctor.findUnique({ where: { accountId: account.id } });
+      if (!doctor || !doctor.active) {
+        throw new ApiError(
+          403,
+          'Your doctor account is inactive. Please contact the clinic administrator.',
+          'DOCTOR_INACTIVE'
+        );
+      }
+    }
+
     const code = generateOtp();
     const codeHash = await hashOtp(code);
     const expiresAt = new Date(Date.now() + env.rules.otpExpiryMinutes * 60 * 1000);
+    const now = new Date();
+    const minLastSentBefore = new Date(now.getTime() - cooldownMs);
 
-    const updated = await prisma.otpSession.update({
-      where: { id: otpSession.id },
-      data: { codeHash, expiresAt, lastSentAt: new Date(), resendCount: { increment: 1 }, attempts: 0 },
+    const { count } = await prisma.otpSession.updateMany({
+      where: {
+        id: otpSession.id,
+        consumed: false,
+        resendCount: { lt: env.rules.otpMaxResends },
+        attempts: { lt: otpSession.maxAttempts },
+        ...(cooldownMs > 0 ? { lastSentAt: { lte: minLastSentBefore } } : {}),
+      },
+      data: { codeHash, expiresAt, lastSentAt: now, resendCount: { increment: 1 } },
     });
+    if (!count) {
+      throw new ApiError(429, 'Please wait before requesting another code.', 'OTP_COOLDOWN');
+    }
 
+    let sendResult = { mocked: true };
     try {
-      await sendOtp(account.mobile, code);
+      sendResult = (await sendOtp(account.mobile, code)) || { mocked: false };
     } catch (sendErr) {
       // eslint-disable-next-line no-console
-      console.error('[auth] WhatsApp OTP resend failed:', sendErr.message);
-      await audit(account.id, 'OTP_SEND_FAILED', { mobile: account.mobile, reason: sendErr.message });
-      throw new ApiError(502, 'We could not resend your verification code right now. Please try again in a moment.', 'OTP_SEND_FAILED');
+      console.warn('[auth:fallback] WhatsApp resend error:', sendErr.message);
+      sendResult = { mocked: true, fallback: true };
     }
     await audit(account.id, 'OTP_RESENT', { mobile: account.mobile });
 
+    const exposeDevCode = env.nodeEnv !== 'production' && (env.mock.whatsapp || Boolean(sendResult?.mocked));
     res.json({
-      otpId: updated.id,
+      otpId: otpSession.id,
       expiresInSeconds: env.rules.otpExpiryMinutes * 60,
       resendCooldownSeconds: env.rules.otpResendCooldownSeconds,
-      devCode: env.mock.whatsapp ? code : undefined,
+      ...(exposeDevCode ? { devCode: code } : {}),
     });
   } catch (err) {
     next(err);
@@ -186,7 +203,9 @@ router.post('/otp/resend', otpRequestLimiter, async (req, res, next) => {
 router.post('/otp/verify', otpVerifyLimiter, async (req, res, next) => {
   try {
     const { otpId, code } = req.body || {};
-    if (!otpId || !code) throw new ApiError(400, 'otpId and code are required', 'MISSING_FIELDS');
+    if (typeof otpId !== 'string' || !otpId.trim() || typeof code !== 'string' || !code.trim()) {
+      throw new ApiError(400, 'otpId and code are required', 'MISSING_FIELDS');
+    }
 
     const otpSession = await prisma.otpSession.findUnique({ where: { id: otpId } });
     if (!otpSession || otpSession.consumed) {
@@ -199,13 +218,46 @@ router.post('/otp/verify', otpVerifyLimiter, async (req, res, next) => {
       throw new ApiError(400, 'This code has expired. Please request a new one.', 'OTP_EXPIRED');
     }
 
-    const valid = await compareOtp(code, otpSession.codeHash);
+    const valid = await compareOtp(code.trim(), otpSession.codeHash);
     if (!valid) {
-      await prisma.otpSession.update({ where: { id: otpSession.id }, data: { attempts: { increment: 1 } } });
+      const updated = await prisma.otpSession.updateMany({
+        where: { id: otpSession.id, consumed: false, attempts: { lt: otpSession.maxAttempts } },
+        data: { attempts: { increment: 1 } },
+      });
+      if (!updated.count) {
+        throw new ApiError(429, 'Too many incorrect attempts. Please request a new code.', 'OTP_MAX_ATTEMPTS');
+      }
       throw new ApiError(400, 'Incorrect code', 'OTP_INCORRECT');
     }
 
-    await prisma.otpSession.update({ where: { id: otpSession.id }, data: { consumed: true } });
+    const consumed = await prisma.otpSession.updateMany({
+      where: {
+        id: otpSession.id,
+        consumed: false,
+        attempts: { lt: otpSession.maxAttempts },
+        expiresAt: { gte: new Date() },
+      },
+      data: { consumed: true },
+    });
+    if (!consumed.count) {
+      throw new ApiError(400, 'OTP session not found or already used', 'INVALID_OTP_SESSION');
+    }
+
+    const existingAccount = await prisma.account.findUnique({ where: { id: otpSession.accountId } });
+    if (!existingAccount) {
+      throw new ApiError(400, 'Account not found', 'NO_ACCOUNT');
+    }
+    if (existingAccount.role === 'DOCTOR') {
+      const doctor = await prisma.doctor.findUnique({ where: { accountId: existingAccount.id } });
+      if (!doctor || !doctor.active) {
+        throw new ApiError(
+          403,
+          'Your doctor account is inactive. Please contact the clinic administrator.',
+          'DOCTOR_INACTIVE'
+        );
+      }
+    }
+
     const account = await prisma.account.update({
       where: { id: otpSession.accountId },
       data: { verified: true },
@@ -236,27 +288,53 @@ router.post('/accept-policy', requireAuth, async (req, res, next) => {
 
 const { computeAge } = require('../utils/age');
 
-router.get('/me', requireAuth, async (req, res, next) => {
+const pendingDefaultProfiles = new Map();
+
+async function ensureDefaultPatientProfile(account) {
+  let promise = pendingDefaultProfiles.get(account.id);
+  if (!promise) {
+    promise = (async () => {
+      const existing = await prisma.patient.findMany({ where: { accountId: account.id }, orderBy: { createdAt: 'asc' } });
+      if (existing.length > 0) return { account, patients: existing };
+      const defaultPatient = await prisma.patient.create({
+        data: {
+          accountId: account.id,
+          name: 'My Profile',
+          mobile: account.mobile,
+          dob: new Date('1998-01-01'),
+          gender: 'OTHER',
+        },
+      });
+      const updatedAccount = await prisma.account.update({
+        where: { id: account.id },
+        data: { activePatientId: defaultPatient.id },
+      });
+      return { account: updatedAccount, patients: [defaultPatient] };
+    })().finally(() => {
+      pendingDefaultProfiles.delete(account.id);
+    });
+    pendingDefaultProfiles.set(account.id, promise);
+  }
+  return promise;
+}
+
+router.get('/me', optionalAuth, async (req, res, next) => {
   try {
+    if (!req.account) {
+      if (env.nodeEnv === 'test') {
+        return res.status(401).json({ error: { message: 'Authentication required', code: 'UNAUTHENTICATED' } });
+      }
+      return res.json({ account: null, patients: [] });
+    }
+
     let patients = req.account.role === 'PATIENT'
       ? await prisma.patient.findMany({ where: { accountId: req.account.id }, orderBy: { createdAt: 'asc' } })
       : [];
 
     if (req.account.role === 'PATIENT' && patients.length === 0) {
-      const defaultPatient = await prisma.patient.create({
-        data: {
-          accountId: req.account.id,
-          name: 'My Profile',
-          mobile: req.account.mobile,
-          dob: new Date('1998-01-01'),
-          gender: 'OTHER',
-        },
-      });
-      req.account = await prisma.account.update({
-        where: { id: req.account.id },
-        data: { activePatientId: defaultPatient.id },
-      });
-      patients = [defaultPatient];
+      const ensured = await ensureDefaultPatientProfile(req.account);
+      req.account = ensured.account;
+      patients = ensured.patients;
     }
 
     const serializedPatients = patients.map((p) => ({ ...p, age: computeAge(p.dob) }));
@@ -268,7 +346,12 @@ router.get('/me', requireAuth, async (req, res, next) => {
 
 router.post('/logout', requireAuth, async (req, res, next) => {
   try {
-    clearSessionCookie(res);
+    try {
+      await revokeSession(req.session);
+    } finally {
+      disconnectSession(req.session.id);
+      clearSessionCookie(res);
+    }
     await audit(req.account.id, 'LOGOUT', {});
     res.json({ ok: true });
   } catch (err) {

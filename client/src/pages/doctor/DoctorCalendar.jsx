@@ -7,7 +7,7 @@ import { motion, Reveal } from '../../components/motion';
 const MODE_LABELS = { VIDEO: 'Video', IN_CLINIC: 'Clinic', BOTH: 'Both' };
 
 function toDateInput(d) {
-  return d.toISOString().slice(0, 10);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 /** One-click shortcuts for the most common blocking patterns, so a doctor
@@ -107,7 +107,10 @@ function EditSlotsByDate() {
   const load = (d) => {
     if (!d) return;
     setLoading(true);
-    api.get('/doctor/slots', { params: { date: d } }).then((res) => setSlots(res.data.slots)).finally(() => setLoading(false));
+    api.get('/doctor/slots', { params: { date: d } })
+      .then((res) => setSlots(res.data.slots || []))
+      .catch((err) => toast.error(apiErrorMessage(err)))
+      .finally(() => setLoading(false));
   };
 
   useEffect(() => { load(date); }, [date]);
@@ -145,7 +148,7 @@ function EditSlotsByDate() {
       ) : (
         <>
           <p className="text-xs text-slate-400">{availableCount} of {slots.length} slots available &middot; click a slot to enable/disable it</p>
-          <div className="flex flex-wrap gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
             {slots.map((s, i) => {
               const enabled = s.status === 'AVAILABLE';
               const locked = !['AVAILABLE', 'CANCELLED'].includes(s.status);
@@ -155,12 +158,12 @@ function EditSlotsByDate() {
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.2, delay: i * 0.03 }}
-                  whileHover={locked ? undefined : { scale: 1.05 }}
-                  whileTap={locked ? undefined : { scale: 0.95 }}
+                  whileHover={locked ? undefined : { scale: 1.02 }}
+                  whileTap={locked ? undefined : { scale: 0.98 }}
                   disabled={locked || toggling === s.id}
                   onClick={() => toggle(s)}
                   title={locked ? `This slot is ${s.status.toLowerCase()} and can't be toggled` : enabled ? 'Click to disable' : 'Click to enable'}
-                  className={`px-3 py-2 rounded-lg text-sm font-medium border transition-colors disabled:opacity-60 ${
+                  className={`flex items-center justify-between gap-2 text-left px-3 py-2 rounded-lg text-xs sm:text-sm font-medium border transition-colors disabled:opacity-60 ${
                     locked
                       ? 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
                       : enabled
@@ -168,8 +171,8 @@ function EditSlotsByDate() {
                       : 'bg-red-50 text-red-600 border-red-200 hover:bg-red-100'
                   }`}
                 >
-                  {new Date(s.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} &middot; {MODE_LABELS[s.mode]}
-                  <span className="ml-2 text-xs">{toggling === s.id ? 'Saving...' : locked ? s.status : enabled ? 'Enabled' : 'Disabled'}</span>
+                  <span className="truncate">{new Date(s.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} &middot; {MODE_LABELS[s.mode]}</span>
+                  <span className="text-xs shrink-0">{toggling === s.id ? 'Saving...' : locked ? s.status : enabled ? 'Enabled' : 'Disabled'}</span>
                 </motion.button>
               );
             })}
@@ -186,7 +189,10 @@ export default function DoctorCalendar() {
   const toast = useToast();
   const confirm = useConfirm();
 
-  const loadBlocked = () => api.get('/doctor/blocked-periods').then((res) => setBlockedPeriods(res.data.blockedPeriods));
+  const loadBlocked = () =>
+    api.get('/doctor/blocked-periods')
+      .then((res) => setBlockedPeriods(res.data.blockedPeriods || []))
+      .catch((err) => toast.error(apiErrorMessage(err)));
   useEffect(() => { loadBlocked(); }, []);
 
   const remove = async (bp) => {
@@ -209,12 +215,12 @@ export default function DoctorCalendar() {
     <div className="space-y-4">
       <h1 className="text-2xl font-bold">Update Calendar</h1>
 
-      <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden">
+      <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto rounded-lg border border-slate-200 overflow-hidden">
         {[{ key: 'block', label: 'Block Full Days' }, { key: 'edit', label: 'Edit Slots by Date' }].map((t) => (
           <button
             key={t.key}
             onClick={() => setTab(t.key)}
-            className={`px-4 py-2 text-sm font-medium ${tab === t.key ? 'bg-brand-500 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}
+            className={`px-2.5 sm:px-4 py-2 text-xs sm:text-sm font-medium ${tab === t.key ? 'bg-brand-500 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}
           >
             {t.label}
           </button>
@@ -225,39 +231,41 @@ export default function DoctorCalendar() {
         {tab === 'block' ? <BlockFullDays onBlocked={loadBlocked} /> : <EditSlotsByDate />}
       </Reveal>
 
-      <div className="card !p-0 overflow-x-auto">
+      <div className="card !p-0 overflow-hidden">
         <h2 className="font-semibold px-4 pt-4 pb-2">Your Blocked Days</h2>
         {blockedPeriods.length === 0 ? (
           <p className="p-4 text-sm text-slate-400">No blocked days yet.</p>
         ) : (
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 text-slate-500 text-left">
-              <tr>
-                <th className="px-4 py-2 font-medium">Start Date</th>
-                <th className="px-4 py-2 font-medium">End Date</th>
-                <th className="px-4 py-2 font-medium">Call Type</th>
-                <th className="px-4 py-2 font-medium">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {blockedPeriods.map((bp, i) => (
-                <motion.tr
-                  key={bp.id}
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.22, delay: i * 0.04 }}
-                  className="hover:bg-slate-50/80 transition-colors"
-                >
-                  <td className="px-4 py-3">{new Date(bp.startDate).toLocaleDateString()}</td>
-                  <td className="px-4 py-3">{new Date(bp.endDate).toLocaleDateString()}</td>
-                  <td className="px-4 py-3">{MODE_LABELS[bp.mode]}</td>
-                  <td className="px-4 py-3">
-                    <button className="text-red-600 font-medium hover:underline" onClick={() => remove(bp)}>Remove</button>
-                  </td>
-                </motion.tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[440px] text-sm">
+              <thead className="bg-slate-50 text-slate-500 text-left">
+                <tr>
+                  <th className="px-4 py-2 font-medium whitespace-nowrap">Start Date</th>
+                  <th className="px-4 py-2 font-medium whitespace-nowrap">End Date</th>
+                  <th className="px-4 py-2 font-medium whitespace-nowrap">Call Type</th>
+                  <th className="px-4 py-2 font-medium whitespace-nowrap">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {blockedPeriods.map((bp, i) => (
+                  <motion.tr
+                    key={bp.id}
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.22, delay: i * 0.04 }}
+                    className="hover:bg-slate-50/80 transition-colors"
+                  >
+                    <td className="px-4 py-3 whitespace-nowrap">{new Date(bp.startDate).toLocaleDateString()}</td>
+                    <td className="px-4 py-3 whitespace-nowrap">{new Date(bp.endDate).toLocaleDateString()}</td>
+                    <td className="px-4 py-3 whitespace-nowrap">{MODE_LABELS[bp.mode]}</td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <button className="text-red-600 font-medium hover:underline" onClick={() => remove(bp)}>Remove</button>
+                    </td>
+                  </motion.tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     </div>

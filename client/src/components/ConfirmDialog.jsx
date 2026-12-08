@@ -10,7 +10,16 @@ const ConfirmContext = createContext(null);
 export function ConfirmProvider({ children }) {
   const [state, setState] = useState(null);
 
-  const confirm = useCallback((opts) => new Promise((resolve) => setState({ ...opts, resolve })), []);
+  const confirm = useCallback(
+    (opts) =>
+      new Promise((resolve) => {
+        setState((prev) => {
+          prev?.resolve?.(false);
+          return { ...opts, resolve };
+        });
+      }),
+    []
+  );
 
   const settle = (result) => {
     state?.resolve(result);
@@ -26,7 +35,7 @@ export function ConfirmProvider({ children }) {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[200] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4"
+            className="fixed inset-0 z-[200] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
             onClick={() => settle(false)}
           >
             <motion.div
@@ -35,12 +44,13 @@ export function ConfirmProvider({ children }) {
               exit={{ opacity: 0, y: 10, scale: 0.97 }}
               transition={{ type: 'spring', stiffness: 420, damping: 34 }}
               onClick={(e) => e.stopPropagation()}
-              className="bg-white rounded-[22px] shadow-2xl border border-slate-200 max-w-sm w-full p-6 space-y-5"
+              className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-sm w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 space-y-5"
             >
               <div className="flex items-start gap-3.5">
                 <span
-                  className={`h-11 w-11 rounded-full flex items-center justify-center shrink-0 ${state.danger ? 'bg-red-100 text-red-600' : ''}`}
-                  style={!state.danger ? { backgroundColor: 'var(--brand-100, #F5E4CC)', color: 'var(--brand-700, #B88F55)' } : undefined}
+                  className={`h-11 w-11 rounded-xl flex items-center justify-center shrink-0 ${
+                    state.danger ? 'bg-rose-100 text-rose-600' : 'bg-emerald-100 text-emerald-700'
+                  }`}
                 >
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5">
                     {state.danger ? (
@@ -50,17 +60,17 @@ export function ConfirmProvider({ children }) {
                     )}
                   </svg>
                 </span>
-                <div className="flex-1 pt-0.5">
-                  <h3 className="font-display font-bold text-slate-900 text-lg leading-tight">{state.title}</h3>
+                <div className="flex-1 min-w-0 pt-0.5 break-words">
+                  <h3 className="font-display font-bold text-slate-900 text-base sm:text-lg leading-tight">{state.title}</h3>
                   {state.message && (
                     <p className="text-sm text-slate-600 mt-1.5 whitespace-pre-line leading-relaxed">{state.message}</p>
                   )}
                 </div>
               </div>
-              <div className="flex justify-end gap-2">
+              <div className="flex flex-wrap justify-end gap-2">
                 <button className="btn-secondary" onClick={() => settle(false)}>{state.cancelLabel || 'Cancel'}</button>
                 <button
-                  className={state.danger ? 'btn bg-red-600 text-white shadow-card hover:bg-red-700 active:bg-red-800' : 'btn-primary'}
+                  className={state.danger ? 'btn bg-rose-600 text-white shadow-card hover:bg-rose-700 active:bg-rose-800' : 'btn-primary'}
                   onClick={() => settle(true)}
                   autoFocus
                 >

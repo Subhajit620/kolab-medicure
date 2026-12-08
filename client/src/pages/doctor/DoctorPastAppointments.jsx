@@ -15,11 +15,21 @@ export default function DoctorPastAppointments() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
     setLoading(true);
     api
-      .get('/doctor/appointments/past', { params: { search: search || undefined, from: from || undefined, to: to || undefined, mode: mode || undefined, page, pageSize } })
-      .then((res) => setData(res.data))
-      .finally(() => setLoading(false));
+      .get('/doctor/appointments/past', {
+        params: { search: search || undefined, from: from || undefined, to: to || undefined, mode: mode || undefined, page, pageSize },
+        signal: controller.signal,
+      })
+      .then((res) => { if (active) setData(res.data); })
+      .catch(() => {})
+      .finally(() => { if (active) setLoading(false); });
+    return () => {
+      active = false;
+      controller.abort();
+    };
   }, [search, from, to, mode, page, pageSize]);
 
   const clearFilters = () => {
@@ -37,8 +47,8 @@ export default function DoctorPastAppointments() {
         {!loading && <span className="badge bg-slate-100 text-slate-500">{data.total} total</span>}
       </div>
 
-      <div className="card flex flex-wrap items-end gap-3">
-        <div className="flex-1 min-w-[180px]">
+      <div className="card grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-end gap-3">
+        <div className="sm:col-span-2 lg:flex-1 lg:min-w-[180px]">
           <label className="label">Search patient</label>
           <input className="input" placeholder="Patient name" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
         </div>
@@ -58,7 +68,7 @@ export default function DoctorPastAppointments() {
             <option value="IN_CLINIC">Clinic</option>
           </select>
         </div>
-        <button className="btn-secondary" onClick={clearFilters}>Clear Filters</button>
+        <button className="btn-secondary w-full sm:w-auto self-end" onClick={clearFilters}>Clear Filters</button>
       </div>
 
       <div className="card !p-0 overflow-x-auto">
@@ -67,15 +77,15 @@ export default function DoctorPastAppointments() {
         ) : data.appointments.length === 0 ? (
           <p className="p-6 text-sm text-slate-400">No past appointments match these filters.</p>
         ) : (
-          <table className="w-full text-sm">
+          <table className="w-full min-w-[660px] text-sm">
             <thead className="bg-slate-50 text-slate-500 text-left">
               <tr>
-                <th className="px-4 py-2 font-medium">Date</th>
-                <th className="px-4 py-2 font-medium">Time</th>
-                <th className="px-4 py-2 font-medium">Patient</th>
-                <th className="px-4 py-2 font-medium">Type</th>
-                <th className="px-4 py-2 font-medium">Status</th>
-                <th className="px-4 py-2 font-medium">Prescription</th>
+                <th className="px-4 py-2 font-medium whitespace-nowrap">Date</th>
+                <th className="px-4 py-2 font-medium whitespace-nowrap">Time</th>
+                <th className="px-4 py-2 font-medium whitespace-nowrap">Patient</th>
+                <th className="px-4 py-2 font-medium whitespace-nowrap">Type</th>
+                <th className="px-4 py-2 font-medium whitespace-nowrap">Status</th>
+                <th className="px-4 py-2 font-medium whitespace-nowrap">Prescription</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -84,13 +94,13 @@ export default function DoctorPastAppointments() {
                   <td className="px-4 py-3 whitespace-nowrap">{new Date(a.slot.start).toLocaleDateString()}</td>
                   <td className="px-4 py-3 whitespace-nowrap">{new Date(a.slot.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
                   <td className="px-4 py-3">
-                    <Link to={`/doctor/patients/${a.patient.id}`} className="text-amber-600 font-medium hover:underline">
+                    <Link to={`/doctor/patients/${a.patient.id}`} className="text-brand-600 font-semibold hover:underline">
                       {a.patient.name} <span className="text-slate-400 font-normal">({a.patient.age})</span>
                     </Link>
                   </td>
-                  <td className="px-4 py-3">{a.mode === 'VIDEO' ? 'Video' : 'Clinic'}</td>
-                  <td className="px-4 py-3"><span className="badge bg-slate-100 text-slate-600">{a.status}</span></td>
-                  <td className="px-4 py-3">
+                  <td className="px-4 py-3 whitespace-nowrap">{a.mode === 'VIDEO' ? 'Video' : 'Clinic'}</td>
+                  <td className="px-4 py-3 whitespace-nowrap"><span className="badge bg-slate-100 text-slate-600">{a.status}</span></td>
+                  <td className="px-4 py-3 whitespace-nowrap">
                     {a.prescriptionSent ? (
                       <span className="badge bg-emerald-100 text-emerald-700">&#10003; Prescription Sent</span>
                     ) : (

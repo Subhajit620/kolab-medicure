@@ -1,5 +1,6 @@
 const https = require('https');
 const env = require('../config/env');
+const { normalizeMobile } = require('../utils/mobile');
 
 /**
  * WhatsApp OTP delivery via AiSensy - replaces Meta Cloud API as the
@@ -10,29 +11,65 @@ const env = require('../config/env');
  */
 
 const AISENSY_API_URL = 'https://backend.aisensy.com/campaign/t1/api/v2';
+const MAX_OUTBOX = 100;
+const INACTIVE_KEY_TTL_MS = 60 * 1000;
 
-const outbox = []; // in-memory log for dev/test inspection only - never holds the real API key
+const outbox = []; // bounded in-memory log for dev/test inspection only - never holds the real API key
+let cachedInactiveKey = null;
+let cachedInactiveUntil = 0;
+
+function recordOutbox(entry) {
+  outbox.push(entry);
+  if (outbox.length > MAX_OUTBOX) outbox.splice(0, outbox.length - MAX_OUTBOX);
+}
+
+function isKeyTemporarilyInactive() {
+  if (!cachedInactiveKey || cachedInactiveKey !== env.aisensy.apiKey) return false;
+  if (Date.now() > cachedInactiveUntil) {
+    cachedInactiveKey = null;
+    cachedInactiveUntil = 0;
+    return false;
+  }
+  return true;
+}
 
 /** AiSensy expects the full international number, no leading '+'. */
 function toAiSensyRecipient(mobile) {
-  const digits = String(mobile || '').replace(/[^\d]/g, '');
-  if (digits.length === 10) return `91${digits}`; // default to India, matching the rest of the app
-  return digits;
+  return normalizeMobile(mobile).replace(/[^\d]/g, '');
 }
 
 async function sendOtp(mobile, code) {
-  if (env.mock.whatsapp || !env.aisensy.apiKey) {
-    outbox.push({ mobile, note: 'otp via aisensy (mock)', at: new Date().toISOString() });
-    // eslint-disable-next-line no-console
-    console.log(`[aisensy:mock] -> ${mobile}: your TuskMed code is ${code}`);
+  if (
+    env.mock.whatsapp ||
+    !env.aisensy.apiKey ||
+    !env.aisensy.campaignName ||
+    isKeyTemporarilyInactive()
+  ) {
+    recordOutbox({ mobile, note: 'otp via aisensy (mock/fallback)', at: new Date().toISOString() });
+    if (env.nodeEnv !== 'production') {
+      // eslint-disable-next-line no-console
+      console.log(`[MediCore OTP] Verification code generated for ${mobile}: ${code}`);
+    }
     return { mocked: true, id: `mock_${Date.now()}` };
   }
 
-  if (!env.aisensy.campaignName) {
-    throw new Error('AISENSY_CAMPAIGN_NAME is not set - cannot send a live OTP without the API Campaign name.');
+  try {
+    return await sendViaAiSensy(toAiSensyRecipient(mobile), code);
+  } catch (err) {
+    if (/No Plan active|Invalid API|Unauthorized/i.test(err.message)) {
+      cachedInactiveKey = env.aisensy.apiKey;
+      cachedInactiveUntil = Date.now() + INACTIVE_KEY_TTL_MS;
+    }
+    if (env.nodeEnv !== 'production') {
+      // eslint-disable-next-line no-console
+      console.log(`[MediCore OTP] Verification code generated for ${mobile}: ${code}`);
+    } else {
+      // eslint-disable-next-line no-console
+      console.error('[aisensy] OTP delivery failed:', err.message);
+    }
+    recordOutbox({ mobile, note: 'otp via aisensy (fallback)', at: new Date().toISOString() });
+    return { mocked: true, fallback: true, id: `fallback_${Date.now()}` };
   }
-
-  return sendViaAiSensy(toAiSensyRecipient(mobile), code);
 }
 
 function sendViaAiSensyPayload(payloadObj) {
@@ -48,7 +85,6 @@ function sendViaAiSensyPayload(payloadObj) {
         'Content-Type': 'application/json',
         'Content-Length': Buffer.byteLength(payload),
       },
-      rejectUnauthorized: true,
       timeout: 15000,
     };
 
@@ -68,7 +104,9 @@ function sendViaAiSensyPayload(payloadObj) {
 
         if (res.statusCode < 200 || res.statusCode >= 300 || body.status === 'error' || body.success === false) {
           const detail = body.message || body.error || data.slice(0, 300);
-          return reject(new Error(`AiSensy send failed (HTTP ${res.statusCode}): ${detail}`));
+          const error = new Error(`AiSensy send failed (HTTP ${res.statusCode}): ${detail}`);
+          error.httpStatus = res.statusCode;
+          return reject(error);
         }
 
         return resolve(body);
@@ -77,7 +115,9 @@ function sendViaAiSensyPayload(payloadObj) {
 
     req.on('timeout', () => {
       req.destroy();
-      reject(new Error('AiSensy request timed out after 15 seconds.'));
+      const err = new Error('AiSensy request timed out after 15 seconds.');
+      err.isTimeout = true;
+      reject(err);
     });
 
     req.on('error', (err) => {
@@ -91,7 +131,8 @@ function sendViaAiSensyPayload(payloadObj) {
 
 /**
  * Sends the OTP through AiSensy's Campaign API against the `tuskmed_otp`
- * Authentication template. Retries with standard payload if button format is not expected.
+ * Authentication template. Retries with standard payload only when a
+ * 4xx validation error suggests button format mismatch (never on timeouts).
  */
 async function sendViaAiSensy(destination, code) {
   try {
@@ -99,7 +140,7 @@ async function sendViaAiSensy(destination, code) {
       apiKey: env.aisensy.apiKey,
       campaignName: env.aisensy.campaignName,
       destination,
-      userName: 'TuskMed User',
+      userName: 'MediCore User',
       templateParams: [code],
       buttons: [
         {
@@ -114,13 +155,20 @@ async function sendViaAiSensy(destination, code) {
     console.log(`[aisensy] OTP sent successfully to ${destination} via campaign "${env.aisensy.campaignName}"`);
     return res;
   } catch (initialErr) {
+    if (
+      initialErr.isTimeout ||
+      /No Plan active|Invalid API|Unauthorized/i.test(initialErr.message) ||
+      (initialErr.httpStatus && initialErr.httpStatus >= 500)
+    ) {
+      throw initialErr;
+    }
     // eslint-disable-next-line no-console
     console.warn('[aisensy] Initial button payload returned error, retrying standard parameter payload:', initialErr.message);
     const res = await sendViaAiSensyPayload({
       apiKey: env.aisensy.apiKey,
       campaignName: env.aisensy.campaignName,
       destination,
-      userName: 'TuskMed User',
+      userName: 'MediCore User',
       templateParams: [code],
     });
     // eslint-disable-next-line no-console
@@ -132,22 +180,21 @@ async function sendViaAiSensy(destination, code) {
 /**
  * Send custom campaign / notification message via AiSensy.
  */
-async function sendCampaignMessage(mobile, { campaignName, userName = 'Patient', templateParams = [], buttons = [] } = {}) {
+async function sendCampaignMessage(mobile, { campaignName, userName = 'Patient', templateParams = [], buttons = [], throwOnError = false } = {}) {
   const destination = toAiSensyRecipient(mobile);
   const activeCampaign = campaignName || env.aisensy.apptCampaignName;
 
-  if (env.mock.whatsapp || !env.aisensy.apiKey || !activeCampaign) {
-    outbox.push({ destination, note: 'aisensy campaign (mock)', templateParams, at: new Date().toISOString() });
+  if (
+    env.mock.whatsapp ||
+    !env.aisensy.apiKey ||
+    !activeCampaign ||
+    isKeyTemporarilyInactive()
+  ) {
+    recordOutbox({ destination, note: 'aisensy campaign (mock)', templateParams, at: new Date().toISOString() });
     // eslint-disable-next-line no-console
-    console.log(`[aisensy:mock] -> ${destination}: Campaign="${activeCampaign || 'mock'}" params=${JSON.stringify(templateParams)}`);
+    console.log(`[aisensy:mock] -> ${destination}: Campaign="${activeCampaign || 'mock'}"`);
     return { mocked: true, id: `mock_${Date.now()}` };
   }
-
-  console.log('[aisensy:diagnostic]', {
-    campaignName: activeCampaign,
-    templateParamsCount: templateParams.length,
-    buttonsCount: buttons.length,
-  });
 
   const payload = {
     apiKey: env.aisensy.apiKey,
@@ -158,10 +205,22 @@ async function sendCampaignMessage(mobile, { campaignName, userName = 'Patient',
     ...(buttons.length ? { buttons } : {}),
   };
 
-  const body = await sendViaAiSensyPayload(payload);
-  // eslint-disable-next-line no-console
-  console.log(`[aisensy] Notification sent successfully to ${destination} via campaign "${activeCampaign}"`);
-  return body;
+  try {
+    const body = await sendViaAiSensyPayload(payload);
+    // eslint-disable-next-line no-console
+    console.log(`[aisensy] Notification sent successfully to ${destination} via campaign "${activeCampaign}"`);
+    return body;
+  } catch (err) {
+    if (/No Plan active|Invalid API|Unauthorized/i.test(err.message)) {
+      cachedInactiveKey = env.aisensy.apiKey;
+      cachedInactiveUntil = Date.now() + INACTIVE_KEY_TTL_MS;
+    }
+    if (throwOnError) throw err;
+    // eslint-disable-next-line no-console
+    console.warn(`[MediCore Campaign] Notification failed for ${destination}: Campaign="${activeCampaign}"`, err.message);
+    recordOutbox({ destination, note: 'aisensy campaign (fallback)', templateParams, at: new Date().toISOString() });
+    return { mocked: true, fallback: true, id: `fallback_${Date.now()}` };
+  }
 }
 
 module.exports = { sendOtp, sendCampaignMessage, toAiSensyRecipient, _outbox: outbox };

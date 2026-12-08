@@ -55,11 +55,11 @@ export default function DoctorAskAI() {
           ))}
         </Reveal>
       ) : (
-        <div ref={scrollRef} className="card !p-4 space-y-3 max-h-[26rem] overflow-y-auto">
+        <div ref={scrollRef} className="card !p-4 space-y-3 max-h-[min(26rem,50dvh)] overflow-y-auto">
           {messages.map((m, i) => (
             <Reveal key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
               <div
-                className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap ${
+                className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap break-words ${
                   m.role === 'user'
                     ? 'bg-brand-600 text-white rounded-br-sm'
                     : m.role === 'error'
@@ -83,26 +83,28 @@ export default function DoctorAskAI() {
         </div>
       )}
 
-      <div className="flex gap-2">
+      <div className="flex flex-col sm:flex-row gap-2">
         <input
-          className="input flex-1"
+          className="input min-w-0 flex-1"
           placeholder="Ask any clinical reference question..."
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && ask()}
         />
-        <button
-          className="btn px-6 bg-amber-500 text-white hover:bg-amber-600 disabled:opacity-40"
-          disabled={busy || !question.trim()}
-          onClick={() => ask()}
-        >
-          {busy ? '...' : 'Ask'}
-        </button>
-        {messages.length > 0 && (
-          <button className="btn-secondary" onClick={() => setMessages([])} title="Clear conversation">
-            Clear
+        <div className="flex gap-2 shrink-0">
+          <button
+            className="btn-primary flex-1 sm:flex-initial px-5 sm:px-6 disabled:opacity-40"
+            disabled={busy || !question.trim()}
+            onClick={() => ask()}
+          >
+            {busy ? '...' : 'Ask AI'}
           </button>
-        )}
+          {messages.length > 0 && (
+            <button className="btn-secondary shrink-0" onClick={() => setMessages([])} title="Clear conversation">
+              Clear
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="text-xs text-slate-400 border-t border-slate-100 pt-4 space-y-1">

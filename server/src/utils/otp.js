@@ -11,6 +11,7 @@ async function hashOtp(code) {
 }
 
 async function compareOtp(code, hash) {
+  if (typeof code !== 'string' || typeof hash !== 'string' || !code || !hash) return false;
   return bcrypt.compare(code, hash);
 }
 

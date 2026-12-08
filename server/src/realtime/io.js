@@ -1,8 +1,10 @@
-const jwt = require('jsonwebtoken');
 const env = require('../config/env');
 const prisma = require('../db/prisma');
+const { verifySession, isSessionRevoked } = require('../middleware/auth');
+const { consultationRole, consultationWindow } = require('../utils/consultationAccess');
 
 let ioInstance = null;
+const pendingConsultationJoins = new Map();
 
 /** Manual cookie-header parse - avoids pulling in a dependency for one lookup. */
 function readCookie(header, name) {
@@ -27,189 +29,201 @@ function readCookie(header, name) {
  * using the identical session cookie, so this channel is never an
  * unauthenticated side door into scheduling activity.
  */
+function isAllowedSocketOrigin(req, corsOrigin) {
+  const origin = req.headers.origin;
+  if (!origin || corsOrigin === true) return true;
+  if ([].concat(corsOrigin).includes(origin)) return true;
+  const host = req.headers.host;
+  if (host) {
+    const proto = (req.headers['x-forwarded-proto'] || (req.socket?.encrypted ? 'https' : 'http')).split(',')[0].trim();
+    if (origin === `${proto}://${host}`) return true;
+  }
+  return false;
+}
+
+const MAX_SLOT_ROOMS_PER_SOCKET = 25;
+
 function initIo(server, corsOrigin) {
   // eslint-disable-next-line global-require
   const { Server } = require('socket.io');
-  ioInstance = new Server(server, { cors: { origin: corsOrigin, credentials: true } });
+  ioInstance = new Server(server, {
+    cors: { origin: corsOrigin, credentials: true },
+    allowRequest(req, accept) {
+      accept(null, isAllowedSocketOrigin(req, corsOrigin));
+    },
+  });
 
   ioInstance.use(async (socket, next) => {
     try {
       const token = readCookie(socket.handshake.headers.cookie, env.sessionCookieName);
       if (token) {
-        const payload = jwt.verify(token, env.jwtSecret);
-        const account = await prisma.account.findUnique({ where: { id: payload.sub } });
-        if (account) {
-          socket.account = account;
+        const session = await verifySession(token);
+        if (session) {
+          socket.account = await prisma.account.findUnique({ where: { id: session.accountId } });
+          if (socket.account) socket.data.session = session;
         }
       }
     } catch {
-      // Allow guest/direct-link consultation sockets even if session cookie is missing or expired
+      // Authorization is enforced when a socket subscribes or joins.
     }
     next();
   });
 
   ioInstance.on('connection', (socket) => {
+    let sessionTimer;
+    if (socket.data.session) {
+      socket.join('session:' + socket.data.session.id);
+      socket.join('account:' + socket.account.id);
+      const remaining = Math.max(0, +socket.data.session.expiresAt - Date.now());
+      sessionTimer = setTimeout(() => socket.disconnect(true), remaining);
+    }
     // ---- Slot availability subscriptions ----
-    socket.on('slots:subscribe', ({ doctorId, date }) => {
-      if (doctorId && date) socket.join(`doctor:${doctorId}:${date}`);
-    });
-    socket.on('slots:unsubscribe', ({ doctorId, date }) => {
-      if (doctorId && date) socket.leave(`doctor:${doctorId}:${date}`);
-    });
-
-    // ---- Video Consultation Room & WebRTC Signaling ----
-    socket.on('consultation:join', async ({ appointmentId, role, name }) => {
-      if (!appointmentId) return;
-
-      // Leave previous consultation rooms if switching between multiple appointments
-      if (socket.consultationRooms && Array.isArray(socket.consultationRooms)) {
-        for (const oldRoom of socket.consultationRooms) {
-          socket.leave(oldRoom);
-          socket.to(oldRoom).emit('consultation:peer_left', {
-            socketId: socket.id,
-            senderInfo: socket.consultationInfo,
-          });
-        }
+    socket.on('slots:subscribe', async (payload) => {
+      const { doctorId, date } = payload || {};
+      if (!socket.account || !socket.data.session) return;
+      if (typeof doctorId !== 'string' || !doctorId || doctorId.length > 64) return;
+      if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+      if (+socket.data.session.expiresAt <= Date.now() || await isSessionRevoked(socket.data.session.id)) {
+        socket.disconnect(true);
+        return;
       }
+      const room = `doctor:${doctorId}:${date}`;
+      const slotRooms = [...socket.rooms].filter((r) => r.startsWith('doctor:'));
+      if (!socket.rooms.has(room) && slotRooms.length >= MAX_SLOT_ROOMS_PER_SOCKET) return;
+      socket.join(room);
+    });
+    socket.on('slots:unsubscribe', (payload) => {
+      const { doctorId, date } = payload || {};
+      if (typeof doctorId === 'string' && typeof date === 'string' && doctorId && date) {
+        socket.leave(`doctor:${doctorId}:${date}`);
+      }
+    });
 
-      const roomKey = `consultation:${appointmentId}`;
-      const roomsToJoin = [roomKey];
+    let consultation = null;
+    let joinAttempt = 0;
+    let expiryTimer;
 
-      // Also bridge by (doctorId, patientId) pair so if a patient has created multiple
-      // appointments with the same doctor and they click different appointment links,
-      // they still discover each other and connect seamlessly.
+    const leaveConsultation = () => {
+      joinAttempt += 1;
+      if (!consultation) return;
+      const { room, info } = consultation;
+      consultation = null;
+      clearTimeout(expiryTimer);
+      expiryTimer = null;
+      delete socket.data.consultationPeer;
+      delete socket.data.consultationPatientId;
+      delete socket.data.leaveConsultation;
+      socket.leave(room);
+      socket.to(room).emit('consultation:peer_left', { socketId: socket.id, senderInfo: info });
+    };
+
+    socket.on('consultation:join', async (payload) => {
+      const { appointmentId } = payload || {};
+      if (typeof appointmentId !== 'string' || !appointmentId) return;
+      const attempt = ++joinAttempt;
+      const pending = pendingConsultationJoins.get(appointmentId) || { count: 0, closed: false };
+      pending.count += 1;
+      pendingConsultationJoins.set(appointmentId, pending);
       try {
-        const appt = await prisma.appointment.findUnique({
-          where: { id: String(appointmentId) },
-          select: { id: true, doctorId: true, patientId: true },
+        const session = socket.data.session;
+        const freshAccount = session
+          ? await prisma.account.findUnique({ where: { id: session.accountId } })
+          : null;
+        socket.account = freshAccount;
+        const appointment = freshAccount && await prisma.appointment.findUnique({
+          where: { id: appointmentId },
+          select: {
+            mode: true,
+            status: true,
+            patientId: true,
+            payment: { select: { status: true, gateway: true, amount: true } },
+            slot: { select: { start: true } },
+            doctor: { select: { accountId: true, name: true, active: true } },
+            patient: { select: { accountId: true, name: true } },
+          },
         });
-        if (appt?.doctorId && appt?.patientId) {
-          roomsToJoin.push(`consultation_pair:${appt.doctorId}:${appt.patientId}`);
+        if (!socket.connected || attempt !== joinAttempt) return;
+        const role = consultationRole(freshAccount, appointment);
+        if (!role || !session || +session.expiresAt <= Date.now() || await isSessionRevoked(session.id)) {
+          socket.emit('consultation:join_error', { message: 'You are not authorized to join this consultation.' });
+          return;
         }
-      } catch {
-        // Fallback to appointment roomKey only
-      }
+        if (!socket.connected || attempt !== joinAttempt) return;
+        const { ready, closesAt } = consultationWindow(appointment);
+        if (!ready || pending.closed) {
+          socket.emit('consultation:join_error', { message: 'The consultation is outside its joining window or has ended.' });
+          return;
+        }
 
-      for (const r of roomsToJoin) {
-        socket.join(r);
-      }
-
-      const effectiveRole = role || socket.account?.role || 'PATIENT';
-      const accountId = socket.account?.id || `guest_${socket.id}`;
-      socket.consultationRoom = roomKey;
-      socket.consultationRooms = roomsToJoin;
-      socket.consultationInfo = {
-        role: effectiveRole,
-        name: name || (effectiveRole === 'DOCTOR' ? 'Doctor' : 'Patient'),
-        socketId: socket.id,
-        accountId,
-        appointmentId,
-      };
-
-      // Gather all unique existing peers across both the appointment room and the doctor-patient pair room
-      const peerMap = new Map();
-      for (const r of roomsToJoin) {
-        const roomSet = ioInstance.sockets.adapter.rooms.get(r);
-        if (!roomSet) continue;
-        for (const peerSocketId of roomSet) {
-          if (peerSocketId === socket.id) continue;
-          const peerSocket = ioInstance.sockets.sockets.get(peerSocketId);
-          if (peerSocket?.consultationInfo) {
-            peerMap.set(peerSocketId, peerSocket.consultationInfo);
+        const room = 'consultation:' + appointmentId;
+        if (consultation?.room === room && socket.rooms.has(room)) return;
+        const peers = Array.from(ioInstance.sockets.adapter.rooms.get(room) || [], (id) =>
+          ioInstance.sockets.sockets.get(id)?.data.consultationPeer
+        ).filter(Boolean);
+        if (peers.some((peer) => peer.role === role)) {
+          socket.emit('consultation:join_error', { message: 'You already joined this consultation in another tab or device.' });
+          return;
+        }
+        leaveConsultation();
+        const info = {
+          role,
+          name: role === 'DOCTOR' ? appointment.doctor.name : appointment.patient.name,
+          socketId: socket.id,
+          accountId: freshAccount.id,
+          appointmentId,
+        };
+        socket.join(room);
+        consultation = { room, info };
+        socket.data.consultationPeer = info;
+        socket.data.consultationPatientId = appointment.patientId;
+        socket.data.leaveConsultation = leaveConsultation;
+        const expiresAt = Math.min(+closesAt, +session.expiresAt);
+        expiryTimer = setTimeout(() => {
+          if (socket.rooms.has(room)) {
+            socket.emit('consultation:ended', {
+              completed: false,
+              message: expiresAt < +closesAt ? 'Your session has expired.' : 'The consultation time has ended.',
+            });
           }
+          leaveConsultation();
+        }, Math.max(0, expiresAt - Date.now()));
+        socket.to(room).emit('consultation:peer_joined', info);
+        socket.emit('consultation:room_peers', { peers });
+      } catch (err) {
+        if (socket.connected && attempt === joinAttempt) {
+          const message = err?.status && err.status < 500
+            ? err.message
+            : 'Could not join the consultation. Please try again.';
+          socket.emit('consultation:join_error', { message });
         }
+      } finally {
+        pending.count -= 1;
+        if (!pending.count) pendingConsultationJoins.delete(appointmentId);
       }
+    });
 
-      // Notify all discovered peers that this user joined
-      for (const peerSocketId of peerMap.keys()) {
-        ioInstance.to(peerSocketId).emit('consultation:peer_joined', socket.consultationInfo);
-      }
+    socket.on('consultation:signal', (payload) => {
+      const { to, signal, appointmentId } = payload || {};
+      if (!consultation || !socket.rooms.has(consultation.room) || consultation.info.appointmentId !== appointmentId || !signal) return;
+      const target = ioInstance.sockets.sockets.get(to);
+      if (!target?.rooms.has(consultation.room) || target.data.consultationPeer?.role === consultation.info.role) return;
+      target.emit('consultation:signal', { from: socket.id, signal, senderInfo: consultation.info });
+    });
 
-      // Sort peers so opposite role (DOCTOR <-> PATIENT) is always first
-      const existingPeers = Array.from(peerMap.values()).sort((a, b) => {
-        const aOpposite = a.role !== effectiveRole ? 0 : 1;
-        const bOpposite = b.role !== effectiveRole ? 0 : 1;
-        return aOpposite - bOpposite;
+    socket.on('consultation:state', (payload) => {
+      const { appointmentId, state } = payload || {};
+      if (!consultation || !socket.rooms.has(consultation.room) || consultation.info.appointmentId !== appointmentId || !state) return;
+      socket.to(consultation.room).emit('consultation:peer_state', {
+        from: socket.id,
+        state,
+        senderInfo: consultation.info,
       });
-
-      socket.emit('consultation:room_peers', { peers: existingPeers });
     });
 
-    socket.on('consultation:signal', ({ to, signal, appointmentId }) => {
-      if (to) {
-        ioInstance.to(to).emit('consultation:signal', {
-          from: socket.id,
-          signal,
-          senderInfo: socket.consultationInfo,
-        });
-      } else {
-        const targetRooms = socket.consultationRooms || (appointmentId ? [`consultation:${appointmentId}`] : []);
-        for (const r of targetRooms) {
-          socket.to(r).emit('consultation:signal', {
-            from: socket.id,
-            signal,
-            senderInfo: socket.consultationInfo,
-          });
-        }
-      }
-    });
-
-    socket.on('consultation:state', ({ appointmentId, state }) => {
-      const targetRooms = socket.consultationRooms || (appointmentId ? [`consultation:${appointmentId}`] : []);
-      for (const r of targetRooms) {
-        socket.to(r).emit('consultation:peer_state', {
-          from: socket.id,
-          state,
-          senderInfo: socket.consultationInfo,
-        });
-      }
-    });
-
-    socket.on('consultation:message', ({ appointmentId, message }) => {
-      if (!message) return;
-      const targetRooms = socket.consultationRooms || (appointmentId ? [`consultation:${appointmentId}`] : []);
-      for (const r of targetRooms) {
-        socket.to(r).emit('consultation:message', {
-          message,
-          from: socket.id,
-          senderInfo: socket.consultationInfo,
-        });
-      }
-    });
-
-    socket.on('consultation:vitals_sync', ({ appointmentId, vitals }) => {
-      if (!vitals) return;
-      const targetRooms = socket.consultationRooms || (appointmentId ? [`consultation:${appointmentId}`] : []);
-      for (const r of targetRooms) {
-        socket.to(r).emit('consultation:vitals_update', {
-          vitals,
-          updatedAt: new Date().toISOString(),
-        });
-      }
-    });
-
-    socket.on('consultation:leave', ({ appointmentId }) => {
-      const targetRooms = socket.consultationRooms || (appointmentId ? [`consultation:${appointmentId}`] : []);
-      for (const r of targetRooms) {
-        socket.leave(r);
-        socket.to(r).emit('consultation:peer_left', {
-          socketId: socket.id,
-          senderInfo: socket.consultationInfo,
-        });
-      }
-      delete socket.consultationRoom;
-      delete socket.consultationRooms;
-      delete socket.consultationInfo;
-    });
-
+    socket.on('consultation:leave', leaveConsultation);
     socket.on('disconnect', () => {
-      const targetRooms = socket.consultationRooms || (socket.consultationRoom ? [socket.consultationRoom] : []);
-      for (const r of targetRooms) {
-        socket.to(r).emit('consultation:peer_left', {
-          socketId: socket.id,
-          senderInfo: socket.consultationInfo,
-        });
-      }
+      clearTimeout(sessionTimer);
+      leaveConsultation();
     });
   });
 
@@ -217,7 +231,16 @@ function initIo(server, corsOrigin) {
 }
 
 function dateKey(d) {
-  return new Date(d).toISOString().slice(0, 10);
+  // Format in Asia/Kolkata (IST) to match GET /doctors/:id/slots and frontend local date rooms.
+  const date = new Date(d);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  return `${map.year}-${map.month}-${map.day}`;
 }
 
 function broadcastSlotChange(doctorId, slotStart, payload) {
@@ -225,20 +248,69 @@ function broadcastSlotChange(doctorId, slotStart, payload) {
   ioInstance.to(`doctor:${doctorId}:${dateKey(slotStart)}`).emit('slot:update', payload);
 }
 
-async function broadcastConsultationEvent(appointmentId, event, payload) {
+function broadcastConsultationEvent(appointmentId, event, payload) {
   if (!ioInstance || !appointmentId) return;
-  ioInstance.to(`consultation:${appointmentId}`).emit(event, payload);
-  try {
-    const appt = await prisma.appointment.findUnique({
-      where: { id: String(appointmentId) },
-      select: { doctorId: true, patientId: true },
-    });
-    if (appt?.doctorId && appt?.patientId) {
-      ioInstance.to(`consultation_pair:${appt.doctorId}:${appt.patientId}`).emit(event, payload);
+  ioInstance.to('consultation:' + appointmentId).emit(event, payload);
+}
+
+function broadcastConsultationEventToRole(appointmentId, role, event, payload) {
+  if (!ioInstance || !appointmentId || !role) return;
+  const roomName = 'consultation:' + appointmentId;
+  const socketIds = ioInstance.sockets.adapter.rooms.get(roomName);
+  if (!socketIds) return;
+  for (const id of socketIds) {
+    const sock = ioInstance.sockets.sockets.get(id);
+    if (sock?.data?.consultationPeer?.role === role) {
+      sock.emit(event, payload);
     }
-  } catch {
-    // ignore lookup error
   }
 }
 
-module.exports = { initIo, broadcastSlotChange, broadcastConsultationEvent };
+function endConsultationRoom(appointmentId, outcome = { completed: true }) {
+  const pending = pendingConsultationJoins.get(appointmentId);
+  if (pending) pending.closed = true;
+  if (!ioInstance) return;
+  const roomName = 'consultation:' + appointmentId;
+  const socketIds = Array.from(ioInstance.sockets.adapter.rooms.get(roomName) || []);
+  ioInstance.in(roomName).emit('consultation:ended', outcome);
+  for (const id of socketIds) {
+    const sock = ioInstance.sockets.sockets.get(id);
+    if (typeof sock?.data?.leaveConsultation === 'function') {
+      sock.data.leaveConsultation();
+    } else if (sock) {
+      sock.leave(roomName);
+    }
+  }
+}
+
+function disconnectSession(sessionId) {
+  if (!ioInstance) return;
+  const sockets = ioInstance.in('session:' + sessionId);
+  sockets.emit('session:revoked');
+  sockets.disconnectSockets(true);
+}
+
+function broadcastPatientVitalsChange(patientId) {
+  if (!ioInstance) return;
+  const rooms = new Set();
+  for (const socket of ioInstance.sockets.sockets.values()) {
+    const room = 'consultation:' + socket.data.consultationPeer?.appointmentId;
+    if (socket.data.consultationPatientId === patientId && socket.rooms.has(room)) rooms.add(room);
+  }
+  if (rooms.size) ioInstance.to([...rooms]).emit('consultation:vitals_update');
+}
+
+function broadcastPatientProfileChange(accountId, patientId) {
+  ioInstance?.to('account:' + accountId).emit('patient:profile-updated', { accountId, patientId });
+}
+
+module.exports = {
+  initIo,
+  broadcastSlotChange,
+  broadcastConsultationEvent,
+  broadcastConsultationEventToRole,
+  endConsultationRoom,
+  disconnectSession,
+  broadcastPatientVitalsChange,
+  broadcastPatientProfileChange,
+};

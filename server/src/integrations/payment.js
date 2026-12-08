@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const env = require('../config/env');
+const { ApiError } = require('../utils/errors');
 
 /**
  * Payment gateway integration (2 of 4) - full implementation.
@@ -25,7 +26,21 @@ function getClient() {
 }
 
 function isLive() {
-  return !env.mock.payment && !!env.razorpay.keyId && !!env.razorpay.keySecret;
+  const hasRealKey =
+    !!env.razorpay.keyId &&
+    !env.razorpay.keyId.includes('xxxx') &&
+    !!env.razorpay.keySecret &&
+    !env.razorpay.keySecret.includes('xxxx');
+  return !env.mock.payment && hasRealKey;
+}
+
+function isMockOrder(orderId) {
+  return env.nodeEnv !== 'production' && env.mock.payment && typeof orderId === 'string' && orderId.startsWith('order_mock_');
+}
+
+function webhookSecret() {
+  const secret = env.razorpay.webhookSecret?.trim();
+  return secret && !/^whsec_x+$/i.test(secret) ? secret : null;
 }
 
 /**
@@ -35,6 +50,9 @@ function isLive() {
  */
 async function createOrder({ amountInPaise, receipt, notes = {} }) {
   if (!isLive()) {
+    if (env.nodeEnv === 'production' || !env.mock.payment) {
+      throw new ApiError(503, 'Payment provider is unavailable', 'PAYMENT_UNAVAILABLE');
+    }
     return {
       mocked: true,
       id: `order_mock_${crypto.randomBytes(8).toString('hex')}`,
@@ -45,6 +63,9 @@ async function createOrder({ amountInPaise, receipt, notes = {} }) {
       status: 'created',
       keyId: env.razorpay.keyId || 'rzp_test_mock',
     };
+  }
+  if (!webhookSecret()) {
+    throw new ApiError(503, 'Payment provider is unavailable', 'PAYMENT_UNAVAILABLE');
   }
 
   const order = await getClient().orders.create({
@@ -64,9 +85,8 @@ async function createOrder({ amountInPaise, receipt, notes = {} }) {
  * both the happy path and the failure/slot-release path deterministically.
  */
 function verifyPaymentSignature({ orderId, paymentId, signature, mockOutcome }) {
-  if (!isLive()) {
-    return mockOutcome === 'success';
-  }
+  if (isMockOrder(orderId)) return mockOutcome === 'success';
+  if (!isLive() || !orderId || !paymentId || !signature) return false;
   const expected = crypto
     .createHmac('sha256', env.razorpay.keySecret)
     .update(`${orderId}|${paymentId}`)
@@ -76,9 +96,10 @@ function verifyPaymentSignature({ orderId, paymentId, signature, mockOutcome }) 
 
 /** Verify an inbound Razorpay webhook's `X-Razorpay-Signature` header. */
 function verifyWebhookSignature(rawBody, signatureHeader) {
-  if (!isLive() || !env.razorpay.webhookSecret) return true;
+  const secret = webhookSecret();
+  if (!secret || !signatureHeader) return false;
   const expected = crypto
-    .createHmac('sha256', env.razorpay.webhookSecret)
+    .createHmac('sha256', secret)
     .update(rawBody)
     .digest('hex');
   return timingSafeEqual(expected, signatureHeader);
@@ -97,7 +118,7 @@ function timingSafeEqual(a, b) {
  */
 async function fetchPayment(gatewayPaymentId) {
   if (!isLive()) {
-    return { mocked: true, id: gatewayPaymentId, status: 'captured' };
+    throw new ApiError(503, 'Payment provider is unavailable', 'PAYMENT_UNAVAILABLE');
   }
   return getClient().payments.fetch(gatewayPaymentId);
 }
@@ -109,6 +130,9 @@ async function fetchPayment(gatewayPaymentId) {
  */
 async function refundPayment(gatewayPaymentId, { amountInPaise, notes = {} } = {}) {
   if (!isLive()) {
+    if (env.nodeEnv === 'production' || !env.mock.payment) {
+      throw new ApiError(503, 'Payment provider is unavailable', 'PAYMENT_UNAVAILABLE');
+    }
     return {
       mocked: true,
       id: `rfnd_mock_${crypto.randomBytes(8).toString('hex')}`,
@@ -119,8 +143,33 @@ async function refundPayment(gatewayPaymentId, { amountInPaise, notes = {} } = {
     };
   }
   const payload = { notes };
-  if (amountInPaise) payload.amount = amountInPaise;
+  if (amountInPaise !== undefined && amountInPaise !== null) {
+    if (!Number.isInteger(amountInPaise) || amountInPaise <= 0) {
+      throw new ApiError(400, 'Refund amount must be a positive integer in paise', 'INVALID_REFUND_AMOUNT');
+    }
+    payload.amount = amountInPaise;
+  }
   return getClient().payments.refund(gatewayPaymentId, payload);
+}
+
+async function listPaymentRefunds(gatewayPaymentId) {
+  if (!isLive()) {
+    if (env.nodeEnv === 'production' || !env.mock.payment) {
+      throw new ApiError(503, 'Payment provider is unavailable', 'PAYMENT_UNAVAILABLE');
+    }
+    return [];
+  }
+  const refunds = [];
+  const count = 100;
+  const maxPages = 20;
+  for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    const page = await getClient().payments.fetchMultipleRefund(gatewayPaymentId, { count, skip: pageIndex * count });
+    if (!Array.isArray(page.items)) throw new Error('Unexpected refund list response');
+    refunds.push(...page.items);
+    if (page.items.length < count) return refunds;
+  }
+  return refunds;
 }
 
 module.exports = {
@@ -129,5 +178,7 @@ module.exports = {
   verifyWebhookSignature,
   fetchPayment,
   refundPayment,
+  listPaymentRefunds,
   isLive,
+  isMockOrder,
 };

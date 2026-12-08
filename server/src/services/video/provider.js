@@ -1,4 +1,3 @@
-const crypto = require('crypto');
 const env = require('../../config/env');
 
 /**
@@ -7,18 +6,20 @@ const env = require('../../config/env');
 class DailyVideoProvider {
   constructor() {
     this.apiKey = process.env.VIDEO_API_KEY || env.daily?.apiKey || '';
-    this.domain = process.env.VIDEO_BASE_URL || env.daily?.domain || 'tuskmed.daily.co';
+    const rawDomain = process.env.VIDEO_BASE_URL || env.daily?.domain || 'tuskmed.daily.co';
+    this.domain = String(rawDomain).replace(/^https?:\/\//i, '').replace(/\/+$/, '');
     this.isMock = env.mock.video || !this.apiKey;
   }
 
   async createMeeting(appointment) {
-    const meetingId = `room_${appointment.id.replace(/-/g, '').slice(0, 12)}`;
-    const roomName = `tuskmed-${appointment.id.slice(0, 8)}`;
+    const compactId = String(appointment.id).replace(/[^a-zA-Z0-9]/g, '');
+    const meetingId = `room_${compactId}`;
+    const roomName = `tuskmed-${compactId}`;
     const startTime = appointment.slot?.start || appointment.createdAt || new Date();
 
     if (this.isMock) {
       const origin = (env.clientOrigin || 'http://localhost:5173').split(',')[0].trim().replace(/\/$/, '');
-      const meetingUrl = `${origin}/consultation/${appointment.id}`;
+      const meetingUrl = `${origin}/consultation/${encodeURIComponent(appointment.id)}`;
       return {
         meetingId,
         roomName,
@@ -37,6 +38,7 @@ class DailyVideoProvider {
       },
       body: JSON.stringify({
         name: roomName,
+        privacy: 'private',
         properties: {
           exp: expTimestamp,
           enable_chat: true,
@@ -45,19 +47,11 @@ class DailyVideoProvider {
           start_audio_off: false,
         },
       }),
+      signal: AbortSignal.timeout(15000),
     });
 
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({}));
-      // If room name already exists, retrieve room details
-      if (res.status === 400 && errBody.info?.includes('already exists')) {
-        return {
-          meetingId,
-          roomName,
-          meetingUrl: `https://${this.domain}/${roomName}`,
-          provider: 'daily',
-        };
-      }
       throw new Error(`Daily.co video room creation failed: ${res.status} ${JSON.stringify(errBody)}`);
     }
 
@@ -65,7 +59,7 @@ class DailyVideoProvider {
     return {
       meetingId: room.id || meetingId,
       roomName: room.name || roomName,
-      meetingUrl: room.url || `https://${this.domain}/${roomName}`,
+      meetingUrl: room.url || `https://${this.domain}/${encodeURIComponent(roomName)}`,
       provider: 'daily',
     };
   }
@@ -74,8 +68,9 @@ class DailyVideoProvider {
     if (this.isMock) {
       return { roomName, active: true };
     }
-    const res = await fetch(`https://api.daily.co/v1/rooms/${roomName}`, {
+    const res = await fetch(`https://api.daily.co/v1/rooms/${encodeURIComponent(roomName)}`, {
       headers: { Authorization: `Bearer ${this.apiKey}` },
+      signal: AbortSignal.timeout(15000),
     });
     if (!res.ok) return null;
     return res.json();
@@ -83,9 +78,10 @@ class DailyVideoProvider {
 
   async endMeeting(roomName) {
     if (this.isMock) return { success: true };
-    const res = await fetch(`https://api.daily.co/v1/rooms/${roomName}`, {
+    const res = await fetch(`https://api.daily.co/v1/rooms/${encodeURIComponent(roomName)}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${this.apiKey}` },
+      signal: AbortSignal.timeout(15000),
     });
     return { success: res.ok };
   }

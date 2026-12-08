@@ -35,104 +35,120 @@ function patientMobile(patient) {
  * role-specific reminders to BOTH the doctor and the patient of any CONFIRMED
  * appointment whose slot starts within the reminder window.
  */
+let reminderRunning = false;
+
 async function sendDueReminders() {
-  const now = new Date();
-  const windowEnd = new Date(now.getTime() + REMINDER_WINDOW_MINUTES * 60 * 1000);
+  if (reminderRunning) return;
+  reminderRunning = true;
+  try {
+    const now = new Date();
+    const windowEnd = new Date(now.getTime() + REMINDER_WINDOW_MINUTES * 60 * 1000);
 
-  const due = await prisma.appointment.findMany({
-    where: {
-      status: 'CONFIRMED',
-      reminderSentAt: null,
-      slot: { start: { gte: now, lte: windowEnd } },
-    },
-    include: {
-      slot: true,
-      doctor: { include: { account: true } },
-      patient: { include: { account: true } },
-    },
-  });
+    const due = await prisma.appointment.findMany({
+      where: {
+        status: 'CONFIRMED',
+        reminderSentAt: null,
+        slot: { start: { gte: now, lte: windowEnd } },
+      },
+      include: {
+        slot: true,
+        doctor: { include: { account: true } },
+        patient: { include: { account: true } },
+      },
+    });
 
-  for (const appt of due) {
-    const sentTo = [];
-    try {
-      const payload = {
-        appointmentId: appt.id,
-        doctorName: appt.doctor?.name,
-        patientName: appt.patient?.name,
-        start: appt.slot.start,
-        mode: appt.mode,
-        meetingUrl: appt.videoLink,
-      };
-
-      // 1. Post separate Doctor & Patient reminder messages (with Video Joining Link) into in-app Message Box
-      try {
-        // eslint-disable-next-line no-await-in-loop
-        await createReminderBoxMessages(payload);
-        sentTo.push('MESSAGE_BOX');
-      } catch (msgErr) {
-        console.error(
-          `[reminderJob] appointment ${appt.id}: message box reminder failed:`,
-          msgErr.message
-        );
-      }
-
-      // 2. Send Doctor-specific WhatsApp reminder (mentions Patient name, date, time)
-      const docTo = doctorMobile(appt.doctor);
-      if (!docTo) {
-        console.warn(
-          `[reminderJob] appointment ${appt.id}: doctor ${appt.doctor?.id || '?'} has no mobile, skipping`
-        );
-      } else {
-        try {
-          // eslint-disable-next-line no-await-in-loop
-          await sendDoctorReminder(docTo, payload);
-          sentTo.push('DOCTOR');
-          console.log(`[reminderJob] appointment ${appt.id}: doctor reminder sent to ${docTo}`);
-        } catch (docErr) {
-          console.error(
-            `[reminderJob] appointment ${appt.id}: doctor reminder failed:`,
-            docErr.message
-          );
-        }
-      }
-
-      // 3. Send Patient-specific WhatsApp reminder (mentions Doctor name, date, time)
-      const patTo = patientMobile(appt.patient);
-      if (!patTo) {
-        console.warn(
-          `[reminderJob] appointment ${appt.id}: patient ${appt.patient?.id || '?'} has no mobile, skipping`
-        );
-      } else {
-        try {
-          // eslint-disable-next-line no-await-in-loop
-          await sendPatientReminder(patTo, payload);
-          sentTo.push('PATIENT');
-          console.log(`[reminderJob] appointment ${appt.id}: patient reminder sent to ${patTo}`);
-        } catch (patErr) {
-          console.error(
-            `[reminderJob] appointment ${appt.id}: patient reminder failed:`,
-            patErr.message
-          );
-        }
-      }
-
+    for (const appt of due) {
+      // Atomically claim this appointment so overlapping ticks/instances never send duplicates.
       // eslint-disable-next-line no-await-in-loop
-      await prisma.appointment.update({
-        where: { id: appt.id },
+      const claimed = await prisma.appointment.updateMany({
+        where: { id: appt.id, status: 'CONFIRMED', reminderSentAt: null },
         data: { reminderSentAt: new Date() },
       });
+      if (!claimed.count) continue;
 
-      if (appt.patient?.account?.id) {
-        // eslint-disable-next-line no-await-in-loop
-        await audit(appt.patient.account.id, 'APPOINTMENT_REMINDER_SENT', {
+      const sentTo = [];
+      try {
+        const payload = {
           appointmentId: appt.id,
-          sentTo: sentTo.join(',') || 'NONE',
-        });
+          doctorName: appt.doctor?.name,
+          patientName: appt.patient?.name,
+          start: appt.slot.start,
+          mode: appt.mode,
+          meetingUrl: appt.videoLink,
+        };
+
+        // 1. Post separate Doctor & Patient reminder messages (with Video Joining Link) into in-app Message Box
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await createReminderBoxMessages(payload);
+          sentTo.push('MESSAGE_BOX');
+        } catch (msgErr) {
+          console.error(
+            `[reminderJob] appointment ${appt.id}: message box reminder failed:`,
+            msgErr.message
+          );
+        }
+
+        // 2. Send Doctor-specific WhatsApp reminder (mentions Patient name, date, time)
+        const docTo = doctorMobile(appt.doctor);
+        if (!docTo) {
+          console.warn(
+            `[reminderJob] appointment ${appt.id}: doctor ${appt.doctor?.id || '?'} has no mobile, skipping`
+          );
+        } else {
+          try {
+            // eslint-disable-next-line no-await-in-loop
+            await sendDoctorReminder(docTo, payload);
+            sentTo.push('DOCTOR');
+            console.log(`[reminderJob] appointment ${appt.id}: doctor reminder sent to ${docTo}`);
+          } catch (docErr) {
+            console.error(
+              `[reminderJob] appointment ${appt.id}: doctor reminder failed:`,
+              docErr.message
+            );
+          }
+        }
+
+        // 3. Send Patient-specific WhatsApp reminder (mentions Doctor name, date, time)
+        const patTo = patientMobile(appt.patient);
+        if (!patTo) {
+          console.warn(
+            `[reminderJob] appointment ${appt.id}: patient ${appt.patient?.id || '?'} has no mobile, skipping`
+          );
+        } else {
+          try {
+            // eslint-disable-next-line no-await-in-loop
+            await sendPatientReminder(patTo, payload);
+            sentTo.push('PATIENT');
+            console.log(`[reminderJob] appointment ${appt.id}: patient reminder sent to ${patTo}`);
+          } catch (patErr) {
+            console.error(
+              `[reminderJob] appointment ${appt.id}: patient reminder failed:`,
+              patErr.message
+            );
+          }
+        }
+
+        if (sentTo.length === 0) {
+          // Every delivery channel failed — release claim so next tick can retry.
+          // eslint-disable-next-line no-await-in-loop
+          await prisma.appointment.update({
+            where: { id: appt.id },
+            data: { reminderSentAt: null },
+          });
+        } else if (appt.patient?.account?.id) {
+          // eslint-disable-next-line no-await-in-loop
+          await audit(appt.patient.account.id, 'APPOINTMENT_REMINDER_SENT', {
+            appointmentId: appt.id,
+            sentTo: sentTo.join(','),
+          });
+        }
+      } catch (err) {
+        console.error(`[reminderJob] appointment ${appt.id} failed:`, err.message);
       }
-    } catch (err) {
-      // one bad appointment must not stall the batch or retry every 60s forever
-      console.error(`[reminderJob] appointment ${appt.id} failed:`, err.message);
     }
+  } finally {
+    reminderRunning = false;
   }
 }
 

@@ -21,24 +21,33 @@
  * number is stored here.
  */
 function normalizeMobile(input) {
-  const digits = String(input || '').replace(/[^\d]/g, '');
+  let digits = String(input || '').replace(/[^\d]/g, '');
   if (!digits) return String(input || '').trim();
+  // Strip international dialing prefix "00" (e.g. "00918101421053" -> "918101421053")
+  if (digits.length > 10 && digits.startsWith('00')) {
+    digits = digits.slice(2);
+  }
+  // Strip accidental repeated India country code prefix (e.g. "+91 919000000001" -> "919000000001")
+  if (digits.length === 14 && digits.startsWith('9191')) {
+    digits = digits.slice(2);
+  }
+  if (digits.length === 11 && digits.startsWith('0')) {
+    digits = digits.slice(1);
+  }
   if (digits.length === 10) return `+91${digits}`;
   return `+${digits}`;
 }
 
 /**
  * True if this looks like a real mobile number once formatting is
- * stripped - spaces, dashes, parens, a leading '+', all fine. Validate
- * with this (not a raw regex on the untouched input) before normalizing:
- * a naturally-typed number like "+91 88888 88888" or "8888-888-888" is
- * exactly the kind of input a real user types, and rejecting it before
- * normalization ever runs is what caused a doctor's own number to fail
- * login with "a valid mobile number is required" after being onboarded
- * with the same number typed slightly differently.
+ * stripped - spaces, dashes, parens, a leading '+', all fine. Rejects
+ * arbitrary text containing letters.
  */
 function isValidMobile(input) {
-  const digits = String(input || '').replace(/[^\d]/g, '');
+  if (typeof input !== 'string' && typeof input !== 'number') return false;
+  const str = String(input).trim();
+  if (!str || !/^[\d\s\-()+.]+$/.test(str)) return false;
+  const digits = str.replace(/[^\d]/g, '');
   return digits.length >= 10 && digits.length <= 15;
 }
 

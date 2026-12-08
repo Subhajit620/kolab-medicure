@@ -9,7 +9,7 @@ const router = express.Router();
 
 const CHANNELS = [
   { type: 'whatsapp', label: 'WhatsApp', value: '+91-9000-000-000' },
-  { type: 'email', label: 'Email', value: 'support@tuskmed.example' },
+  { type: 'email', label: 'Email', value: 'support@medicoresolutions.com' },
   { type: 'phone', label: 'Phone', value: '1800-000-0000' },
 ];
 
@@ -23,22 +23,30 @@ router.get('/channels', requireAuth, (req, res) => {
 router.post('/tickets', requireAuth, async (req, res, next) => {
   try {
     const { category, description } = req.body || {};
-    if (!category || !CATEGORIES.includes(category)) throw new ApiError(400, 'Invalid category', 'INVALID_CATEGORY');
-    if (!description || !description.trim()) throw new ApiError(400, 'description is required', 'MISSING_DESCRIPTION');
-
-    let reference;
-    // Practically always succeeds on first try; loop guards the unique constraint.
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      reference = generateTicketReference();
-      // eslint-disable-next-line no-await-in-loop
-      const clash = await prisma.ticket.findUnique({ where: { reference } });
-      if (!clash) break;
+    if (typeof category !== 'string' || !CATEGORIES.includes(category)) {
+      throw new ApiError(400, 'Invalid category', 'INVALID_CATEGORY');
+    }
+    if (typeof description !== 'string' || !description.trim()) {
+      throw new ApiError(400, 'description is required', 'MISSING_DESCRIPTION');
+    }
+    if (description.trim().length > 2000) {
+      throw new ApiError(400, 'description must be 2000 characters or fewer', 'TOO_LONG');
     }
 
-    const ticket = await prisma.ticket.create({
-      data: { accountId: req.account.id, category, description: description.trim(), reference },
-    });
-    await audit(req.account.id, 'SUPPORT_TICKET_CREATED', { ticketId: ticket.id, reference });
+    let ticket;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const reference = generateTicketReference();
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        ticket = await prisma.ticket.create({
+          data: { accountId: req.account.id, category, description: description.trim(), reference },
+        });
+        break;
+      } catch (err) {
+        if (err.code !== 'P2002' || attempt === 4) throw err;
+      }
+    }
+    await audit(req.account.id, 'SUPPORT_TICKET_CREATED', { ticketId: ticket.id, reference: ticket.reference });
     res.status(201).json({ ticket });
   } catch (err) {
     next(err);

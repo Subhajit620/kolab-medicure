@@ -1,6 +1,8 @@
 const {
-  loginAsNewPatient, makeSpecialityAndDoctor, makeFutureSlot, registerPatientProfile,
+  prisma, loginAsNewPatient, makeSpecialityAndDoctor, makeFutureSlot, registerPatientProfile,
 } = require('./helpers');
+const fs = require('node:fs/promises');
+const path = require('node:path');
 
 describe('Active-patient scoping', () => {
   test('booking is rejected until a patient profile exists and is active', async () => {
@@ -75,5 +77,36 @@ describe('Active-patient scoping', () => {
     const accountB = await loginAsNewPatient();
     const res = await accountB.agent.patch('/api/patients/active').send({ patientId: otherPatientId });
     expect(res.status).toBe(404);
+  });
+
+  test('visit records group clinical records and restrict follow-up uploads to the selected patient', async () => {
+    const { agent } = await loginAsNewPatient();
+    const alex = await registerPatientProfile(agent, { name: 'Alex Visit' });
+    const jamie = await registerPatientProfile(agent, { name: 'Jamie Visit' });
+    const { doctor } = await makeSpecialityAndDoctor();
+    const slot = await makeFutureSlot(doctor.id);
+    const visit = await prisma.appointment.create({ data: {
+      patientId: alex.id, doctorId: doctor.id, slotId: slot.id, mode: 'VIDEO', status: 'COMPLETED',
+      report: { create: { content: 'Visit report fixture' } },
+      prescription: { create: { medicines: [{ name: 'Fixture' }] } },
+    } });
+    const record = `/api/patient-portal/visits/${visit.id}`;
+    const upload = `/api/appointments/${visit.id}/documents`;
+    let saved;
+    try {
+      const response = await agent.post(upload).attach('file', Buffer.from('Follow-up fixture'), 'follow-up.pdf').expect(201);
+      saved = response.body.document;
+      await agent.get(record).expect(200).expect(({ body }) => {
+        expect(body.appointment).toMatchObject({
+          patient: { id: alex.id }, report: { content: 'Visit report fixture' },
+          prescription: { medicines: [{ name: 'Fixture' }] }, documents: [{ id: saved.id, fileName: 'follow-up.pdf' }],
+        });
+      });
+      await agent.patch('/api/patients/active').send({ patientId: jamie.id }).expect(200);
+      await agent.get(record).expect(404);
+      await agent.post(upload).attach('file', Buffer.from('Wrong profile fixture'), 'other.pdf').expect(403);
+    } finally {
+      if (saved) await fs.unlink(path.join(__dirname, '..', 'uploads', path.basename(saved.fileUrl)));
+    }
   });
 });

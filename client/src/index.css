@@ -3,116 +3,112 @@
 @tailwind utilities;
 
 /*
- * Design system
- * -------------
- * Color:   teal "brand" scale (clinical/calm) + slate neutrals (cool-toned,
- *          harmonizes with teal) + amber/emerald/red used strictly as
- *          semantic status color, never as a second decorative accent.
- * Type:    Sora (display/headings - confident, geometric) paired with
- *          Inter (body/UI - built for dense tables, forms, tabular figures).
- * Surface: soft shadows + a consistent 1px border read as "elevated card",
- *          never a heavy drop shadow; radii step from md (controls) to
- *          xl (cards/panels).
+ * Modern Clinical Emerald & Slate Design System
+ * ---------------------------------------------
+ * Primary Accent: Clinical Emerald (#059669 / #10B981) & Deep Teal (#0D9488)
+ * Surfaces: Crisp Alabaster/Slate (#F8FAFC) with pure white cards (#FFFFFF)
+ * Typography: Sora (display headings) + Inter (high-density clinical UI)
  */
 
-/*
- * Theming: shared components below read color from CSS custom properties,
- * not fixed Tailwind utilities, specifically so a subtree can be retinted
- * by wrapping it in a class that redefines these variables - see
- * .theme-gold, used to bring the admin panel onto the same warm gold/cream
- * palette as the login page without editing every admin panel file.
- */
 :root {
-  --brand-50: #EFFCFA;
-  --brand-100: #D7F4F0;
-  --brand-200: #AFE8E1;
-  --brand-400: #45BFB2;
-  --brand-500: #1E9E92;
-  --brand-600: #157E76;
-  --brand-700: #11635D;
-  --brand-800: #0F4E49;
-  --brand-900: #0C3C39;
+  --brand-50: #F0FDFA;
+  --brand-100: #CCFBF1;
+  --brand-200: #99F6E4;
+  --brand-300: #5EEAD4;
+  --brand-400: #2DD4BF;
+  --brand-500: #14B8A6;
+  --brand-600: #0F766E;
+  --brand-700: #115E59;
+  --brand-800: #134E4A;
+  --brand-900: #042F2E;
 }
 
-/* Gold/cream/navy - matches Login.jsx's palette exactly (#CAA067 / #B88F55
-   / #2B434C). Wrap a subtree in .theme-gold to apply it to every .card,
-   .btn-*, .input and .label inside - see AdminDashboard.jsx. */
+/* Unified clinical teal theme */
 .theme-gold {
-  --brand-50: #FBF3E9;
-  --brand-100: #F5E4CC;
-  --brand-200: #EED8C5;
-  --brand-400: #D4B181;
-  --brand-500: #CAA067;
-  --brand-600: #CAA067;
-  --brand-700: #B88F55;
-  --brand-800: #9C7743;
-  --brand-900: #2B434C;
+  --brand-50: #F0FDFA;
+  --brand-100: #CCFBF1;
+  --brand-200: #99F6E4;
+  --brand-300: #5EEAD4;
+  --brand-400: #2DD4BF;
+  --brand-500: #14B8A6;
+  --brand-600: #0F766E;
+  --brand-700: #115E59;
+  --brand-800: #134E4A;
+  --brand-900: #042F2E;
 }
 
 body {
-  @apply bg-slate-50 text-slate-900 font-sans antialiased;
+  @apply bg-[#E4F3FE] text-slate-900 font-sans antialiased selection:bg-sky-200 selection:text-slate-900;
 }
 
 h1, h2, h3, h4 {
-  @apply font-display text-slate-900;
+  @apply font-display text-slate-900 tracking-tight;
   text-wrap: balance;
 }
 
-::selection {
-  background-color: var(--brand-200);
-  color: var(--brand-900);
+@layer components {
+  /* ---- Clean Clinical Buttons ---- */
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium
+      transition-colors duration-150 ease-out cursor-pointer
+      focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-teal-600
+      disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none;
+  }
+
+  .btn-primary {
+    @apply btn text-white bg-teal-700 hover:bg-teal-800 active:bg-teal-900 shadow-[0_1px_2px_rgba(15,23,42,0.08)];
+  }
+
+  .btn-secondary {
+    @apply btn bg-white border border-slate-200 text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.03)]
+      hover:bg-slate-50 hover:border-slate-300 hover:text-slate-900;
+  }
+
+  .btn-ghost {
+    @apply btn bg-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900;
+  }
+
+  /* ---- Clean Light Surfaces ---- */
+  .card {
+    @apply bg-white/85 backdrop-blur-md rounded-xl shadow-card border border-white/80 ring-1 ring-slate-900/[0.06] p-4 sm:p-6 transition-colors duration-150;
+  }
+
+  .glass-panel {
+    @apply bg-white/95 backdrop-blur-md border border-slate-200/85 shadow-elevated;
+  }
+
+  /* ---- Form Controls ---- */
+  .input {
+    @apply w-full rounded-lg border border-slate-200/95 bg-white px-3.5 py-2 text-sm text-slate-900
+      placeholder:text-slate-400 transition-colors duration-150
+      focus:outline-none focus:ring-2 focus:ring-teal-600/15 focus:border-teal-600
+      disabled:bg-slate-50 disabled:text-slate-400;
+  }
+
+  .label {
+    @apply block text-xs font-medium text-slate-600 mb-1.5;
+  }
+
+  /* ---- Status Badges ---- */
+  .badge {
+    @apply inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-0.5 rounded-md;
+  }
+
+  .section-divider {
+    @apply border-t border-slate-100 pt-4 mt-4;
+  }
 }
 
-/* ---- Buttons ---- */
-.btn {
-  @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold
-    transition-all duration-150 ease-out active:scale-[0.97]
-    focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[var(--brand-500)]
-    disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none disabled:active:scale-100;
+/* ---- Subtle Scrollbar Utility ---- */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
-.btn-primary {
-  @apply btn text-white shadow-card;
-  background-color: var(--brand-600);
-}
-.btn-primary:hover { background-color: var(--brand-700); }
-.btn-primary:active { background-color: var(--brand-800); }
-.btn-secondary {
-  @apply btn bg-white border border-slate-300 shadow-card;
-  color: var(--brand-700);
-}
-.btn-secondary:hover { border-color: var(--brand-400); color: var(--brand-800); background-color: color-mix(in srgb, var(--brand-50) 60%, transparent); }
-.btn-ghost {
-  @apply btn bg-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900;
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
-/* ---- Surfaces ---- */
-.card {
-  @apply bg-white rounded-xl shadow-card border border-slate-200/80 p-5;
-}
-
-/* ---- Form controls ---- */
-.input {
-  @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900
-    placeholder:text-slate-400 transition-shadow duration-150
-    focus:outline-none focus:ring-2 focus:ring-[var(--brand-500)]
-    disabled:bg-slate-50 disabled:text-slate-400;
-}
-.input:focus { border-color: var(--brand-500); }
-.label {
-  @apply block text-xs font-semibold uppercase tracking-wide text-slate-500 mb-1.5;
-}
-
-/* ---- Status badges - semantic color only ---- */
-.badge {
-  @apply inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full;
-}
-
-/* ---- Utility: subtle divider between stacked sections ---- */
-.section-divider {
-  @apply border-t border-slate-100 pt-4 mt-4;
-}
-
-/* ---- Ambient motion: slow drift for decorative background blobs ---- */
+/* ---- Ambient Motion & Orbits ---- */
 @keyframes blob-drift {
   0%, 100% { transform: translate(0, 0) scale(1); }
   33%      { transform: translate(3%, -4%) scale(1.05); }
@@ -122,44 +118,29 @@ h1, h2, h3, h4 {
   animation: blob-drift 14s ease-in-out infinite;
 }
 
-/* ---- Professional High-Fidelity Circular Orbit Animations ---- */
 @keyframes orbit-cw {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 
 @keyframes orbit-ccw {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(-360deg);
-  }
+  from { transform: rotate(0deg); }
+  to { transform: rotate(-360deg); }
 }
 
 @keyframes pulse-glow {
-  0%, 100% {
-    transform: scale(1);
-    opacity: 0.35;
-  }
-  50% {
-    transform: scale(1.08);
-    opacity: 0.7;
-  }
+  0%, 100% { transform: scale(1); opacity: 0.35; }
+  50% { transform: scale(1.08); opacity: 0.7; }
 }
 
 .animate-orbit-slow {
-  animation: orbit-cw 20s linear infinite;
+  animation: orbit-cw 22s linear infinite;
   transform-origin: center center;
   will-change: transform;
 }
 
 .animate-orbit-reverse {
-  animation: orbit-ccw 28s linear infinite;
+  animation: orbit-ccw 30s linear infinite;
   transform-origin: center center;
   will-change: transform;
 }
@@ -167,6 +148,123 @@ h1, h2, h3, h4 {
 .animate-pulse-halo {
   animation: pulse-glow 6s ease-in-out infinite;
   transform-origin: center center;
+}
+
+/* ---- Light Colorful Animated Pastel Background ---- */
+@keyframes pastel-base-shift {
+  0%, 100% { background-position: 0% 50%; }
+  50%      { background-position: 100% 50%; }
+}
+
+@keyframes wash-float-a {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  33%      { transform: translate3d(9vw, 6vh, 0) scale(1.12); }
+  66%      { transform: translate3d(-5vw, 10vh, 0) scale(0.95); }
+}
+
+@keyframes wash-float-b {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  38%      { transform: translate3d(-10vw, 7vh, 0) scale(1.14); }
+  72%      { transform: translate3d(5vw, -5vh, 0) scale(0.94); }
+}
+
+@keyframes wash-float-c {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  35%      { transform: translate3d(8vw, -9vh, 0) scale(1.1); }
+  68%      { transform: translate3d(-7vw, -3vh, 0) scale(0.94); }
+}
+
+@keyframes wash-float-d {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  42%      { transform: translate3d(-8vw, -8vh, 0) scale(1.12); }
+  76%      { transform: translate3d(6vw, 4vh, 0) scale(0.95); }
+}
+
+@keyframes wash-float-e {
+  0%, 100% { transform: translate3d(-50%, -50%, 0) scale(1); }
+  50%      { transform: translate3d(-44%, -56%, 0) scale(1.14); }
+}
+
+.portal-ambient-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background: linear-gradient(130deg, #DFF2FE 0%, #EAF6FF 35%, #D6EEFF 70%, #E6F4FE 100%);
+  background-size: 220% 220%;
+  animation: pastel-base-shift 16s ease-in-out infinite;
+}
+
+.portal-ambient-wash {
+  position: absolute;
+  border-radius: 9999px;
+  will-change: transform;
+  filter: blur(38px);
+  opacity: 0.8;
+}
+
+.portal-wash-mint {
+  top: -14%;
+  left: -8%;
+  width: 48vw;
+  height: 48vw;
+  max-width: 680px;
+  max-height: 680px;
+  background: radial-gradient(circle, rgba(125, 211, 252, 0.58) 0%, rgba(186, 230, 253, 0.36) 45%, transparent 72%);
+  animation: wash-float-a 14s ease-in-out infinite;
+}
+
+.portal-wash-sky {
+  top: -10%;
+  right: -10%;
+  width: 48vw;
+  height: 48vw;
+  max-width: 680px;
+  max-height: 680px;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.42) 0%, rgba(147, 197, 253, 0.34) 46%, transparent 72%);
+  animation: wash-float-b 17s ease-in-out infinite;
+}
+
+.portal-wash-peach {
+  bottom: -16%;
+  left: 4%;
+  width: 46vw;
+  height: 46vw;
+  max-width: 650px;
+  max-height: 650px;
+  background: radial-gradient(circle, rgba(165, 243, 252, 0.55) 0%, rgba(186, 230, 253, 0.32) 48%, transparent 72%);
+  animation: wash-float-c 15s ease-in-out infinite;
+}
+
+.portal-wash-lavender {
+  bottom: -14%;
+  right: -6%;
+  width: 44vw;
+  height: 44vw;
+  max-width: 640px;
+  max-height: 640px;
+  background: radial-gradient(circle, rgba(147, 197, 253, 0.52) 0%, rgba(191, 219, 254, 0.34) 48%, transparent 72%);
+  animation: wash-float-d 18s ease-in-out infinite;
+}
+
+.portal-wash-sun {
+  top: 46%;
+  left: 50%;
+  width: 44vw;
+  height: 44vw;
+  max-width: 620px;
+  max-height: 620px;
+  opacity: 0.7;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.75) 0%, rgba(224, 242, 254, 0.36) 46%, transparent 72%);
+  animation: wash-float-e 19s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .portal-ambient-bg,
+  .portal-ambient-wash {
+    animation: none;
+  }
 }
 
 /* Printable prescription portal: hidden on screen, rendered cleanly at body root during print */

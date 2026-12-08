@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from './motion';
 
 const ToastContext = createContext(null);
@@ -14,24 +14,38 @@ const VARIANTS = {
 /** Attractive toast notifications - replaces window.alert(). Wrap a subtree and call useToast(). */
 export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([]);
+  const timersRef = useRef(new Map());
 
   const dismiss = useCallback((id) => {
+    const timer = timersRef.current.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      timersRef.current.delete(id);
+    }
     setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  useEffect(() => () => {
+    for (const timer of timersRef.current.values()) clearTimeout(timer);
+    timersRef.current.clear();
   }, []);
 
   const push = useCallback((message, variant = 'info', duration = 4500) => {
     const id = ++idCounter;
     setToasts((prev) => [...prev, { id, message, variant }]);
-    if (duration) setTimeout(() => dismiss(id), duration);
+    if (duration) {
+      const timer = setTimeout(() => dismiss(id), duration);
+      timersRef.current.set(id, timer);
+    }
     return id;
   }, [dismiss]);
 
-  const api = {
+  const api = useMemo(() => ({
     success: (msg) => push(msg, 'success'),
     error: (msg) => push(msg, 'error'),
     info: (msg) => push(msg, 'info'),
     dismiss,
-  };
+  }), [push, dismiss]);
 
   return (
     <ToastContext.Provider value={api}>
@@ -55,7 +69,7 @@ export function ToastProvider({ children }) {
                     <path d={v.path} />
                   </svg>
                 </span>
-                <span className={`${v.text} text-sm font-medium leading-snug flex-1 whitespace-pre-line pt-0.5`}>{t.message}</span>
+                <span className={`${v.text} text-sm font-medium leading-snug flex-1 min-w-0 break-words whitespace-pre-line pt-0.5`}>{t.message}</span>
                 <button onClick={() => dismiss(t.id)} className={`${v.text} opacity-40 hover:opacity-80 transition-opacity shrink-0 mt-0.5`} aria-label="Dismiss">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="h-4 w-4">
                     <path d="M6 18 18 6M6 6l12 12" />

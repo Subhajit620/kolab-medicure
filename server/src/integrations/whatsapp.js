@@ -1,23 +1,33 @@
 const env = require('../config/env');
+const { consultationPath } = require('../utils/consultationAccess');
+const { normalizeMobile } = require('../utils/mobile');
 const aisensy = require('./aisensy');
 
 /**
  * Unified WhatsApp Business messaging integration.
  * Supports AiSensy (primary) and Meta WhatsApp Cloud API.
- * In mock mode (default, no credentials required) messages are logged
- * to outbox so dev and tests run cleanly without network calls.
+ * In mock mode (default in dev/test, no credentials required) messages are logged
+ * to a bounded outbox so dev and tests run cleanly without network calls.
  */
 
-const outbox = []; // in-memory log, handy for tests/dev inspection
+const MAX_OUTBOX = 100;
+const outbox = []; // bounded in-memory log, handy for tests/dev inspection
+
+function recordOutbox(entry) {
+  outbox.push(entry);
+  if (outbox.length > MAX_OUTBOX) outbox.splice(0, outbox.length - MAX_OUTBOX);
+}
+
+function useAiSensy() {
+  return env.whatsapp.provider === 'aisensy';
+}
 
 function graphUrl() {
   return `https://graph.facebook.com/${env.whatsapp.apiVersion}/${env.whatsapp.phoneNumberId}/messages`;
 }
 
 function toGraphRecipient(mobile) {
-  const digits = String(mobile || '').replace(/[^\d]/g, '');
-  if (digits.length === 10) return `91${digits}`;
-  return digits;
+  return normalizeMobile(mobile).replace(/[^\d]/g, '');
 }
 
 async function postToGraph(payload) {
@@ -28,6 +38,7 @@ async function postToGraph(payload) {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(15000),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -37,15 +48,15 @@ async function postToGraph(payload) {
 }
 
 async function sendWhatsAppMessage(mobile, body, options = {}) {
-  const isAiSensy = env.whatsapp.provider === 'aisensy' || Boolean(env.aisensy.apiKey);
+  const isAiSensy = useAiSensy();
 
   if (isAiSensy) {
     const campaignName = options.campaignName || env.aisensy.apptCampaignName;
     const templateParams = options.templateParams || [body];
-    const userName = options.userName || 'TuskMed User';
+    const userName = options.userName || 'MediCore User';
 
     if (env.mock.whatsapp) {
-      outbox.push({
+      recordOutbox({
         mobile,
         body,
         options,
@@ -77,16 +88,19 @@ async function sendWhatsAppMessage(mobile, body, options = {}) {
         userName,
         templateParams,
         buttons: options.buttons || [],
+        throwOnError: Boolean(options.throwOnError),
       });
     } catch (err) {
-      console.error('[whatsapp:aisensy] Live message send failed:', err.message);
-      throw err;
+      if (options.throwOnError) throw err;
+      console.warn('[whatsapp:aisensy:fallback] Live message send failed, falling back to mock:', err.message);
+      recordOutbox({ mobile, body, options, at: new Date().toISOString(), error: err.message });
+      return { mocked: true, fallback: true, provider: 'aisensy', id: `fallback_${Date.now()}` };
     }
   }
 
   // Meta Cloud API path
   if (env.mock.whatsapp || !env.whatsapp.token) {
-    outbox.push({ mobile, body, at: new Date().toISOString() });
+    recordOutbox({ mobile, body, at: new Date().toISOString() });
     console.log(`[whatsapp:mock] -> ${mobile}: ${body}`);
     return { mocked: true, id: `mock_${Date.now()}` };
   }
@@ -99,23 +113,24 @@ async function sendWhatsAppMessage(mobile, body, options = {}) {
       text: { body },
     });
   } catch (err) {
+    if (options.throwOnError) throw err;
     console.warn('[whatsapp] Real WhatsApp delivery failed (token may be expired):', err.message);
-    outbox.push({ mobile, body, at: new Date().toISOString(), error: err.message });
+    recordOutbox({ mobile, body, at: new Date().toISOString(), error: err.message });
     console.log(`[whatsapp:fallback] -> ${mobile}: ${body}`);
     return { mocked: true, fallback: true, id: `mock_${Date.now()}` };
   }
 }
 
 async function sendOtp(mobile, code) {
-  const isAiSensy = env.whatsapp.provider === 'aisensy' || Boolean(env.aisensy.apiKey);
-
-  if (isAiSensy) {
+  if (useAiSensy()) {
     return aisensy.sendOtp(mobile, code);
   }
 
   if (env.mock.whatsapp || !env.whatsapp.token) {
-    outbox.push({ mobile, body: `[otp template] code=${code}`, at: new Date().toISOString() });
-    console.log(`[whatsapp:mock] -> ${mobile}: your TuskMed code is ${code}`);
+    recordOutbox({ mobile, body: '[otp template]', at: new Date().toISOString() });
+    if (env.nodeEnv !== 'production') {
+      console.log(`[whatsapp:mock] -> ${mobile}: your MediCore code is ${code}`);
+    }
     return { mocked: true, id: `mock_${Date.now()}` };
   }
 
@@ -140,17 +155,17 @@ async function sendOtp(mobile, code) {
     });
   } catch (err) {
     console.warn('[whatsapp] Real OTP send failed (token may be expired):', err.message);
-    outbox.push({ mobile, body: `[otp template] code=${code}`, at: new Date().toISOString(), error: err.message });
-    console.log(`[whatsapp:fallback] -> ${mobile}: your TuskMed code is ${code}`);
+    recordOutbox({ mobile, body: '[otp template]', at: new Date().toISOString(), error: err.message });
+    if (env.nodeEnv !== 'production') {
+      console.log(`[whatsapp:fallback] -> ${mobile}: your MediCore code is ${code}`);
+    }
     return { mocked: true, fallback: true, id: `mock_${Date.now()}` };
   }
 }
 
 function formatMeetingUrl(url, appointmentId) {
   const origin = (env.clientOrigin || 'http://localhost:5173').split(',')[0].trim().replace(/\/$/, '');
-  if ((!url || (url.includes('tuskmed.daily.co') && (env.mock.video || !env.daily?.apiKey))) && appointmentId) {
-    return `${origin}/consultation/${appointmentId}`;
-  }
+  if (appointmentId) return origin + consultationPath(appointmentId);
   if (!url) return '';
   if (url.startsWith('http://') || url.startsWith('https://')) return url;
   return `${origin}${url.startsWith('/') ? '' : '/'}${url}`;
@@ -266,7 +281,7 @@ async function sendDoctorAppointmentNotification(mobile, { appointmentId, doctor
 async function sendPatientReminder(mobile, { appointmentId, patientName, doctorName, start, mode = 'VIDEO', meetingUrl }) {
   const campaignName = env.aisensy.reminderCampaignName;
 
-  if (!campaignName && !env.mock.whatsapp) {
+  if (useAiSensy() && !campaignName && !env.mock.whatsapp) {
     throw new Error(
       'WhatsApp patient reminder not sent: AISENSY_REMINDER_CAMPAIGN_NAME is not configured.'
     );
@@ -285,7 +300,7 @@ async function sendPatientReminder(mobile, { appointmentId, patientName, doctorN
 
   return sendWhatsAppMessage(mobile, body, {
     campaignName: campaignName || 'Appoinment-reminder',
-    userName: patient || 'TuskMed Patient',
+    userName: patient || 'MediCore Patient',
     templateParams: [doctor, dateStr, timeStr],
   });
 }
@@ -313,14 +328,14 @@ async function sendDoctorReminder(mobile, { appointmentId, doctorName, patientNa
   const fallbackReminderCampaign = env.aisensy.reminderCampaignName;
   const campaignName = doctorReminderCampaign || fallbackDoctorCampaign || fallbackReminderCampaign;
 
-  if (!campaignName && !env.mock.whatsapp) {
+  if (useAiSensy() && !campaignName && !env.mock.whatsapp) {
     throw new Error(
       'WhatsApp doctor reminder not sent: no AiSensy doctor reminder campaign configured.'
     );
   }
 
-  // If a dedicated AISENSY_DOCTOR_REMINDER_CAMPAIGN_NAME is configured, try 3-param, 4-param, or 5-param doctor formats
-  if (doctorReminderCampaign) {
+  // If a dedicated AISENSY_DOCTOR_REMINDER_CAMPAIGN_NAME is configured, try 4-param, 3-param, or 5-param doctor formats
+  if (useAiSensy() && doctorReminderCampaign) {
     const paramCandidates = [
       [`Dr. ${doctor}`, patient, dateStr, timeStr],
       [patient, dateStr, timeStr],
@@ -334,6 +349,7 @@ async function sendDoctorReminder(mobile, { appointmentId, doctorName, patientNa
           campaignName: doctorReminderCampaign,
           userName: `Dr. ${doctor}`,
           templateParams,
+          throwOnError: true,
         });
       } catch (err) {
         lastErr = err;

@@ -6,21 +6,29 @@ const prisma = require('../db/prisma');
  * disagree about whether a code is valid/invalid/expired.
  */
 async function evaluatePromo(code, baseAmount) {
-  if (!code) {
-    return { state: 'none', discountPct: 0, discountAmount: 0, finalAmount: baseAmount, promo: null };
+  const base = Number(baseAmount);
+  if (code === undefined || code === null || code === '') {
+    return { state: 'none', discountPct: 0, discountAmount: 0, finalAmount: base, promo: null };
   }
-  const promo = await prisma.promoCode.findUnique({ where: { code: code.trim().toUpperCase() } });
-  if (!promo || !promo.active) {
-    return { state: 'invalid', discountPct: 0, discountAmount: 0, finalAmount: baseAmount, promo: null };
+  if (typeof code !== 'string') {
+    return { state: 'invalid', discountPct: 0, discountAmount: 0, finalAmount: base, promo: null };
+  }
+  const normalized = code.trim().toUpperCase();
+  if (!normalized) {
+    return { state: 'none', discountPct: 0, discountAmount: 0, finalAmount: base, promo: null };
+  }
+  const promo = await prisma.promoCode.findUnique({ where: { code: normalized } });
+  if (!promo || !promo.active || promo.discountPct <= 0 || promo.discountPct > 100) {
+    return { state: 'invalid', discountPct: 0, discountAmount: 0, finalAmount: base, promo: null };
   }
   if (new Date(promo.expiry).getTime() < Date.now()) {
-    return { state: 'expired', discountPct: 0, discountAmount: 0, finalAmount: baseAmount, promo: null };
+    return { state: 'expired', discountPct: 0, discountAmount: 0, finalAmount: base, promo: null };
   }
   if (promo.maxUses !== null && promo.usedCount >= promo.maxUses) {
-    return { state: 'expired', discountPct: 0, discountAmount: 0, finalAmount: baseAmount, promo: null };
+    return { state: 'expired', discountPct: 0, discountAmount: 0, finalAmount: base, promo: null };
   }
-  const discountAmount = Math.round((Number(baseAmount) * promo.discountPct) / 100 * 100) / 100;
-  const finalAmount = Math.max(0, Number(baseAmount) - discountAmount);
+  const discountAmount = Math.round((base * promo.discountPct) / 100 * 100) / 100;
+  const finalAmount = Math.round(Math.max(0, base - discountAmount) * 100) / 100;
   return { state: 'valid', discountPct: promo.discountPct, discountAmount, finalAmount, promo };
 }
 

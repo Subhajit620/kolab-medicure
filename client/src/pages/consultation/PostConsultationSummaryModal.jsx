@@ -17,19 +17,19 @@ export default function PostConsultationSummaryModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#070D18]/95 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 overflow-y-auto select-none">
+    <div className="fixed inset-0 z-50 bg-[#070D18]/95 backdrop-blur-md flex items-start sm:items-center justify-center p-3 sm:p-6 overflow-y-auto select-none">
       <motion.div
         initial={{ opacity: 0, scale: 0.95, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="max-w-xl w-full bg-white text-slate-900 border border-[#F0E5DA] rounded-[32px] overflow-hidden shadow-2xl p-6 sm:p-8 space-y-6 text-center"
+        className="max-w-xl w-full my-auto max-h-[calc(100dvh-1.5rem)] overflow-y-auto bg-white text-slate-900 border border-slate-200 rounded-2xl sm:rounded-[32px] shadow-2xl p-5 sm:p-8 space-y-4 sm:space-y-6 text-center"
       >
         {/* Success Icon Badge */}
-        <div className="w-20 h-20 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto text-3xl font-bold shadow-inner">
+        <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto text-2xl sm:text-3xl font-bold shadow-inner">
           ✓
         </div>
 
         <div className="space-y-2">
-          <h2 className="text-2xl sm:text-3xl font-black text-[#1B365D] font-display">
+          <h2 className="text-xl sm:text-3xl font-black text-slate-900 font-display">
             Consultation Completed
           </h2>
           <p className="text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
@@ -38,20 +38,20 @@ export default function PostConsultationSummaryModal({
         </div>
 
         {/* Consultation Metrics Card */}
-        <div className="grid grid-cols-3 gap-3 p-4 rounded-2xl bg-[#FAF3EC] border border-[#F0E5DA] text-left">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3 p-3 sm:p-4 rounded-2xl bg-emerald-50/50 border border-emerald-200/70 text-left">
           <div>
             <div className="text-[10px] uppercase font-bold text-slate-400">Duration</div>
-            <div className="font-extrabold text-[#1B365D] text-sm sm:text-base mt-0.5">
+            <div className="font-extrabold text-slate-900 text-sm sm:text-base mt-0.5">
               {formatDuration(callDuration)}
             </div>
           </div>
           <div>
             <div className="text-[10px] uppercase font-bold text-slate-400">Mode</div>
-            <div className="font-extrabold text-[#CAA067] text-sm sm:text-base mt-0.5">
+            <div className="font-extrabold text-teal-600 text-sm sm:text-base mt-0.5">
               Video HD
             </div>
           </div>
-          <div>
+          <div className="col-span-2 sm:col-span-1">
             <div className="text-[10px] uppercase font-bold text-slate-400">Status</div>
             <div className="font-extrabold text-emerald-600 text-sm sm:text-base mt-0.5">
               COMPLETED
@@ -61,17 +61,17 @@ export default function PostConsultationSummaryModal({
 
         {/* Doctor & Patient Info */}
         <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-left space-y-1.5 text-slate-700">
-          <div className="flex justify-between">
-            <span className="text-slate-400">Doctor:</span>
-            <span className="font-bold text-slate-900">{appointment?.doctor?.name}</span>
+          <div className="flex justify-between gap-3">
+            <span className="text-slate-400 shrink-0">Doctor:</span>
+            <span className="font-bold text-slate-900 text-right break-words min-w-0">{appointment?.doctor?.name}</span>
           </div>
-          <div className="flex justify-between">
-            <span className="text-slate-400">Patient:</span>
-            <span className="font-bold text-slate-900">{appointment?.patient?.name}</span>
+          <div className="flex justify-between gap-3">
+            <span className="text-slate-400 shrink-0">Patient:</span>
+            <span className="font-bold text-slate-900 text-right break-words min-w-0">{appointment?.patient?.name}</span>
           </div>
-          <div className="flex justify-between">
-            <span className="text-slate-400">Speciality:</span>
-            <span className="font-bold text-slate-900">{appointment?.doctor?.speciality || 'General Medicine'}</span>
+          <div className="flex justify-between gap-3">
+            <span className="text-slate-400 shrink-0">Speciality:</span>
+            <span className="font-bold text-slate-900 text-right break-words min-w-0">{appointment?.doctor?.speciality || 'General Medicine'}</span>
           </div>
         </div>
 
@@ -80,7 +80,7 @@ export default function PostConsultationSummaryModal({
           {isDoctor ? (
             <button
               type="button"
-              onClick={() => navigate(`/doctor/appointments/${appointment.id}`)}
+              onClick={() => navigate(appointment?.id ? `/doctor/appointments/${appointment.id}` : '/doctor')}
               className="btn-primary flex-1 py-3.5 text-sm font-bold shadow-xs cursor-pointer"
             >
               View Consultation Record &rarr;

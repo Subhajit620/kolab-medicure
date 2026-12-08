@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import api, { apiErrorMessage } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
-import { Reveal } from '../../components/motion';
+import { PatientIcon } from './PatientIcons';
 
 const GENDERS = ['MALE', 'FEMALE', 'OTHER'];
 const RELATIONSHIPS = ['Self', 'Spouse', 'Son', 'Daughter', 'Father', 'Mother', 'Brother', 'Sister', 'Grandparent', 'Other'];
@@ -23,7 +23,7 @@ const initialForm = {
 };
 
 export default function RegisterPatient() {
-  const { setPatients, switchActivePatient } = useAuth();
+  const { setPatients, switchActivePatient, refresh } = useAuth();
   const [form, setForm] = useState(initialForm);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -56,23 +56,22 @@ export default function RegisterPatient() {
       const res = await api.post('/patients', payload);
       const newPatient = res.data.patient;
 
-      // Update state
       setPatients((prev) => [...prev, newPatient]);
 
-      // Save extra details in localStorage
-      localStorage.setItem(
-        `tuskmed_patient_extra_${newPatient.id}`,
-        JSON.stringify({
-          relationship: form.relationship,
-          bloodGroup: form.bloodGroup,
-          emergencyPhone: form.emergencyPhone,
-        })
-      );
+      const extraPayload = {
+        relationship: form.relationship,
+        bloodGroup: form.bloodGroup,
+        emergencyPhone: form.emergencyPhone,
+      };
+
+      await api.put(`/patient-portal/profile-extra/${newPatient.id}`, extraPayload).catch(() => {});
+      localStorage.setItem(`tuskmed_patient_extra_${newPatient.id}`, JSON.stringify(extraPayload));
 
       if (form.makeActive) {
         await switchActivePatient(newPatient.id);
       }
 
+      await refresh?.();
       setSuccessPatient(newPatient);
       setForm(initialForm);
     } catch (err) {
@@ -83,89 +82,86 @@ export default function RegisterPatient() {
   };
 
   return (
-    <div className="max-w-3xl mx-auto space-y-6">
-      <Reveal>
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900">Register a New Patient</h1>
-            <p className="text-slate-500 text-sm">
-              Add a family member or dependent to your account to book appointments and manage records for them.
-            </p>
-          </div>
-          <Link to="/patient/change-patient" className="text-sm font-medium text-brand-600 hover:text-brand-700">
-            View All Patients &rarr;
-          </Link>
+    <div className="max-w-3xl space-y-5">
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Add a family member</h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Create a separate profile to manage appointments, prescriptions, and vitals for a dependent.
+          </p>
         </div>
-      </Reveal>
+        <Link to="/patient/change-patient" className="btn-secondary text-xs self-start sm:self-auto">
+          View all profiles
+        </Link>
+      </header>
 
       {successPatient && (
-        <div className="card bg-green-50 border-green-200 p-5 space-y-3">
-          <div className="flex items-center gap-3 text-green-800 font-semibold text-lg">
-            <span className="h-8 w-8 rounded-full bg-green-200 text-green-800 flex items-center justify-center text-sm font-bold">✓</span>
-            Patient profile created successfully!
+        <div className="card border-teal-200 bg-teal-50/40 space-y-3">
+          <div className="flex items-center gap-2.5 text-teal-900 font-semibold text-sm">
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-teal-700 text-white">
+              <PatientIcon name="check" className="h-3.5 w-3.5" strokeWidth={2.2} />
+            </span>
+            <span>Profile created for {successPatient.name}</span>
           </div>
-          <p className="text-sm text-green-700">
-            <strong>{successPatient.name}</strong> has been registered to your account.
-          </p>
-          <div className="flex flex-wrap gap-3 pt-2">
-            <button
-              onClick={() => navigate('/patient')}
-              className="btn-primary text-sm py-2 px-4"
-            >
-              Go to Dashboard
+          <div className="flex flex-wrap gap-2.5 pt-1">
+            <button type="button" onClick={() => navigate('/patient')} className="btn-primary text-xs">
+              Go to overview
+            </button>
+            <button type="button" onClick={() => navigate('/patient/book')} className="btn-secondary text-xs">
+              Book appointment
             </button>
             <button
-              onClick={() => navigate('/patient/doctors')}
-              className="btn-secondary text-sm py-2 px-4"
-            >
-              Book a Consultation
-            </button>
-            <button
+              type="button"
               onClick={() => setSuccessPatient(null)}
-              className="text-sm text-slate-600 hover:text-slate-900 underline px-2 py-2"
+              className="btn-ghost text-xs"
             >
-              Register Another Patient
+              Add another member
             </button>
           </div>
         </div>
       )}
 
       {error && (
-        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800 flex items-center gap-2">
-          <span>⚠️</span>
+        <div role="alert" className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          <PatientIcon name="alert" className="h-4 w-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       <form onSubmit={submit} className="card space-y-6">
-        {/* Relationship & Personal Info */}
         <div className="space-y-4">
-          <h2 className="text-base font-semibold text-slate-900 pb-2 border-b border-slate-100 flex items-center gap-2">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5 text-brand-600">
-              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-              <circle cx="9" cy="7" r="4" />
-              <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
-              <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-            </svg>
-            Patient & Family Details
+          <h2 className="border-b border-slate-100 pb-2.5 text-sm font-semibold text-slate-900">
+            Basic &amp; relationship information
           </h2>
 
           <div className="grid sm:grid-cols-2 gap-4">
             <div>
-              <label className="label">Full Name *</label>
+              <label className="label">Full name *</label>
               <input
                 type="text"
                 required
                 className="input"
                 value={form.name}
                 onChange={(e) => handleChange('name', e.target.value)}
-                placeholder="e.g. Sarah Doe"
+                placeholder="e.g. Aarav Sharma"
               />
             </div>
 
+            <div>
+              <label className="label">Relationship</label>
+              <select
+                className="input"
+                value={form.relationship}
+                onChange={(e) => handleChange('relationship', e.target.value)}
+              >
+                {RELATIONSHIPS.map((rel) => (
+                  <option key={rel} value={rel}>{rel}</option>
+                ))}
+              </select>
+            </div>
 
             <div>
-              <label className="label">Date of Birth *</label>
+              <label className="label">Date of birth *</label>
               <input
                 type="date"
                 required
@@ -191,38 +187,108 @@ export default function RegisterPatient() {
               </select>
             </div>
 
+            <div>
+              <label className="label">Blood group</label>
+              <select
+                className="input"
+                value={form.bloodGroup}
+                onChange={(e) => handleChange('bloodGroup', e.target.value)}
+              >
+                {BLOOD_GROUPS.map((bg) => (
+                  <option key={bg} value={bg}>{bg}</option>
+                ))}
+              </select>
+            </div>
 
             <div>
-              <label className="label">Phone / Mobile (Optional)</label>
+              <label className="label">Mobile number (optional)</label>
               <input
                 type="tel"
                 className="input"
                 value={form.mobile}
                 onChange={(e) => handleChange('mobile', e.target.value)}
-                placeholder="Direct mobile if different"
+                placeholder="Defaults to account mobile"
               />
             </div>
           </div>
         </div>
 
-     
+        <div className="space-y-4">
+          <h2 className="border-b border-slate-100 pb-2.5 text-sm font-semibold text-slate-900">
+            Contact &amp; location (optional)
+          </h2>
 
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div>
+              <label className="label">Email address</label>
+              <input
+                type="email"
+                className="input"
+                value={form.email}
+                onChange={(e) => handleChange('email', e.target.value)}
+                placeholder="patient@example.com"
+              />
+            </div>
 
-        {/* Buttons */}
-        <div className="flex items-center justify-end gap-3 pt-2">
+            <div>
+              <label className="label">Emergency contact phone</label>
+              <input
+                type="tel"
+                className="input"
+                value={form.emergencyPhone}
+                onChange={(e) => handleChange('emergencyPhone', e.target.value)}
+                placeholder="+91 98765 43210"
+              />
+            </div>
+
+            <div>
+              <label className="label">City</label>
+              <input
+                type="text"
+                className="input"
+                value={form.city}
+                onChange={(e) => handleChange('city', e.target.value)}
+                placeholder="e.g. Bengaluru"
+              />
+            </div>
+
+            <div>
+              <label className="label">State</label>
+              <input
+                type="text"
+                className="input"
+                value={form.state}
+                onChange={(e) => handleChange('state', e.target.value)}
+                placeholder="e.g. Karnataka"
+              />
+            </div>
+          </div>
+        </div>
+
+        <label className="flex items-center gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 cursor-pointer text-xs sm:text-sm text-slate-700">
+          <input
+            type="checkbox"
+            checked={form.makeActive}
+            onChange={(e) => handleChange('makeActive', e.target.checked)}
+            className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+          />
+          <span>Switch to this profile immediately after creation</span>
+        </label>
+
+        <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 border-t border-slate-100 pt-4">
           <button
             type="button"
             onClick={() => navigate('/patient/change-patient')}
-            className="btn-secondary"
+            className="btn-secondary w-full sm:w-auto"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={busy || !form.name.trim() || !form.dob}
-            className="btn-primary min-w-[170px]"
+            className="btn-primary w-full sm:w-auto sm:min-w-[160px]"
           >
-            {busy ? 'Registering...' : 'Register Patient'}
+            {busy ? 'Creating profile…' : 'Create profile'}
           </button>
         </div>
       </form>

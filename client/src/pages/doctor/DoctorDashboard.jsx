@@ -115,29 +115,29 @@ function NextUpCard({ appt, loading }) {
   const expired = appt.mode === 'VIDEO' && isMeetingExpired(appt.slot.start);
 
   return (
-    <Reveal className="card !p-4 sm:!p-5 bg-gradient-to-r from-brand-600 to-brand-700 text-white border-0 shadow-card">
+    <Reveal className="rounded-2xl p-4 sm:p-5 bg-gradient-to-r from-slate-900 via-slate-800 to-emerald-950 text-white border border-emerald-500/20 shadow-elevated">
       <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
         <div className="flex items-start sm:items-center gap-3 sm:gap-4 min-w-0 flex-1">
-          <div className="h-11 w-11 sm:h-12 sm:w-12 rounded-full bg-white/15 text-white flex items-center justify-center shrink-0 font-display font-bold text-sm ring-1 ring-white/25">
+          <div className="h-11 w-11 sm:h-12 sm:w-12 rounded-xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 flex items-center justify-center shrink-0 font-display font-bold text-sm">
             {initialsOf(appt.patient.name)}
           </div>
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-brand-100/90">
+            <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
               <span className="relative flex h-1.5 w-1.5">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-60" />
-                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-white" />
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" />
+                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-400" />
               </span>
               {expired ? 'Meeting Time Over' : `Next up${mins > 0 && mins <= 60 ? ` · in ${mins} min` : ''}`}
             </div>
-            <div className="font-display font-bold text-base sm:text-lg truncate">{appt.patient.name}</div>
-            <div className="text-xs sm:text-sm text-brand-50/90 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+            <div className="font-display font-bold text-base sm:text-lg truncate text-white">{appt.patient.name}</div>
+            <div className="text-xs sm:text-sm text-slate-300 flex flex-wrap items-center gap-x-1.5 gap-y-1">
               <span>{formatWhen(appt.slot.start)} &middot; {appt.mode === 'VIDEO' ? 'Video consultation' : 'In-clinic visit'}</span>
-              {appt.isFollowUp && <span className="badge bg-white/15 text-white text-[10px]">Follow-Up</span>}
+              {appt.isFollowUp && <span className="badge bg-emerald-500/20 text-emerald-300 text-[10px]">Follow-Up</span>}
             </div>
           </div>
         </div>
         <div className="flex items-center gap-2 w-full sm:w-auto shrink-0 pt-1 sm:pt-0">
-          <Link to={`/doctor/appointments/${appt.id}`} className="btn bg-white/10 text-white hover:bg-white/20 !px-3 !py-2 text-xs sm:text-sm flex-1 sm:flex-initial text-center justify-center">
+          <Link to={`/doctor/appointments/${appt.id}`} className="btn bg-white/10 text-white hover:bg-white/20 !px-3.5 !py-2 text-xs sm:text-sm flex-1 sm:flex-initial text-center justify-center border border-white/10">
             View Details
           </Link>
           {appt.mode === 'VIDEO' && (
@@ -148,7 +148,7 @@ function NextUpCard({ appt, loading }) {
             ) : (
               <Link
                 to={`/consultation/${appt.id}?role=DOCTOR`}
-                className="btn bg-white text-brand-700 hover:bg-brand-50 !px-4 !py-2 text-xs sm:text-sm font-semibold flex-1 sm:flex-initial text-center justify-center"
+                className="btn bg-emerald-500 text-white hover:bg-emerald-400 !px-4 !py-2 text-xs sm:text-sm font-bold flex-1 sm:flex-initial text-center justify-center shadow-sm"
               >
                 🎥 Join Call
               </Link>
@@ -200,20 +200,6 @@ export default function DoctorDashboard() {
     return () => clearInterval(id);
   }, [refreshPendingCount]);
 
-  const handleAccept = async (id) => {
-    setActionBusyId(id);
-    try {
-      const res = await api.post(`/doctor/appointments/${id}/accept`);
-      toast.success(res.data.message || 'Appointment accepted & consultation room generated!');
-      loadAppointments();
-      refreshPendingCount();
-    } catch (err) {
-      toast.error(apiErrorMessage(err));
-    } finally {
-      setActionBusyId(null);
-    }
-  };
-
   const handleReject = async (id) => {
     const ok = await confirm({
       title: 'Reject this appointment request?',
@@ -226,7 +212,8 @@ export default function DoctorDashboard() {
     setActionBusyId(id);
     try {
       const res = await api.post(`/doctor/appointments/${id}/reject`, { reason: 'Doctor unavailable' });
-      toast.success(res.data.message || 'Appointment rejected and slot released.');
+      const show = ['pending', 'manual', 'failed'].includes(res.data.refundStatus) ? toast.info : toast.success;
+      show(res.data.message);
       loadAppointments();
       refreshPendingCount();
     } catch (err) {
@@ -259,26 +246,26 @@ export default function DoctorDashboard() {
 
   return (
     <div className="space-y-4 sm:space-y-5">
-      <Reveal className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <Reveal className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-display font-bold text-slate-900">
             {greeting()}{firstName ? `, Dr. ${firstName}` : ''}
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">Here&apos;s what&apos;s on your schedule.</p>
         </div>
-        <div className="grid grid-cols-2 sm:inline-flex rounded-xl border border-slate-200 overflow-hidden p-1 bg-white gap-1 sm:gap-0 w-full sm:w-auto">
+        <div className="grid grid-cols-2 sm:grid-cols-4 xl:inline-flex rounded-xl border border-slate-200 overflow-hidden p-1 bg-white gap-1 xl:gap-0 w-full xl:w-auto">
           {TABS.map((t) => (
             <button
               key={t.key}
               onClick={() => setScope(t.key)}
-              className={`relative px-3 sm:px-4 py-2 sm:py-1.5 text-xs sm:text-sm font-medium rounded-lg sm:rounded-md transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap ${
+              className={`relative px-2.5 sm:px-3.5 py-2 xl:py-1.5 text-xs sm:text-sm font-medium rounded-lg xl:rounded-md transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap ${
                 scope === t.key ? 'text-white' : 'text-slate-600 hover:bg-slate-50'
               }`}
             >
               {scope === t.key && (
                 <motion.span
                   layoutId="dashboard-scope-pill"
-                  className="absolute inset-0 bg-brand-600 rounded-lg sm:rounded-md"
+                  className="absolute inset-0 bg-brand-600 rounded-lg xl:rounded-md"
                   transition={{ type: 'spring', stiffness: 500, damping: 35 }}
                 />
               )}
@@ -318,8 +305,8 @@ export default function DoctorDashboard() {
         ))}
       </div>
 
-      <div className="card !p-0 overflow-x-auto">
-        <div className="flex items-center justify-between px-4 pt-4 pb-1">
+      <div className="card !p-0 overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-4 pb-2">
           <h2 className="font-semibold text-slate-800">
             {scope === 'today'
               ? "Today's Schedule"
@@ -336,11 +323,11 @@ export default function DoctorDashboard() {
         {loading ? (
           <div className="p-4 space-y-3">
             {[0, 1, 2].map((i) => (
-              <div key={i} className="flex items-center gap-4">
-                <Skeleton className="h-4 w-32" />
-                <Skeleton className="h-4 w-28" />
-                <Skeleton className="h-4 w-16" />
-                <Skeleton className="h-8 w-24 rounded-lg ml-auto" />
+              <div key={i} className="flex items-center gap-3">
+                <Skeleton className="h-4 flex-1 max-w-[8rem]" />
+                <Skeleton className="hidden sm:block h-4 w-28" />
+                <Skeleton className="hidden md:block h-4 w-16" />
+                <Skeleton className="h-8 w-24 rounded-lg ml-auto shrink-0" />
               </div>
             ))}
           </div>
@@ -388,7 +375,7 @@ export default function DoctorDashboard() {
                       <span className={`badge shrink-0 ${
                         a.status === 'CONFIRMED'
                           ? 'bg-emerald-50 text-emerald-700'
-                          : a.status === 'PENDING'
+                          : a.status === 'PENDING' || a.status === 'PENDING_PAYMENT'
                           ? 'bg-amber-50 text-amber-700'
                           : a.status === 'COMPLETED'
                           ? 'bg-slate-100 text-slate-600'
@@ -411,16 +398,8 @@ export default function DoctorDashboard() {
                     </div>
 
                     <div className="flex items-center gap-2 flex-wrap pt-0.5">
-                      {a.status === 'PENDING' && (
+                      {(a.status === 'PENDING' || a.status === 'PENDING_PAYMENT') && (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => handleAccept(a.id)}
-                            disabled={isBusy}
-                            className="btn-primary !px-3.5 !py-2 text-xs bg-emerald-600 hover:bg-emerald-700 border-emerald-600 flex-1 justify-center"
-                          >
-                            {isBusy ? 'Processing...' : 'Accept'}
-                          </button>
                           <button
                             type="button"
                             onClick={() => handleReject(a.id)}
@@ -477,14 +456,15 @@ export default function DoctorDashboard() {
             </div>
 
             {/* Desktop & Tablet Table View (md+) */}
-            <table className="hidden md:table w-full text-sm">
+            <div className="hidden md:block overflow-x-auto">
+            <table className="w-full min-w-[680px] text-sm">
               <thead className="bg-slate-50 text-slate-500 text-left">
                 <tr>
-                  <th className="px-4 py-2 font-medium">Date &amp; Time</th>
-                  <th className="px-4 py-2 font-medium">Patient</th>
-                  <th className="px-4 py-2 font-medium">Type</th>
-                  <th className="px-4 py-2 font-medium">Status</th>
-                  <th className="px-4 py-2 font-medium">Actions</th>
+                  <th className="px-4 py-2 font-medium whitespace-nowrap">Date &amp; Time</th>
+                  <th className="px-4 py-2 font-medium whitespace-nowrap">Patient</th>
+                  <th className="px-4 py-2 font-medium whitespace-nowrap">Type</th>
+                  <th className="px-4 py-2 font-medium whitespace-nowrap">Status</th>
+                  <th className="px-4 py-2 font-medium whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -522,7 +502,7 @@ export default function DoctorDashboard() {
                         <span className={`badge ${
                           a.status === 'CONFIRMED'
                             ? 'bg-emerald-50 text-emerald-700'
-                            : a.status === 'PENDING'
+                            : a.status === 'PENDING' || a.status === 'PENDING_PAYMENT'
                             ? 'bg-amber-50 text-amber-700'
                             : a.status === 'COMPLETED'
                             ? 'bg-slate-100 text-slate-600'
@@ -533,16 +513,8 @@ export default function DoctorDashboard() {
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2 flex-wrap">
-                          {a.status === 'PENDING' ? (
+                          {a.status === 'PENDING' || a.status === 'PENDING_PAYMENT' ? (
                             <>
-                              <button
-                                type="button"
-                                onClick={() => handleAccept(a.id)}
-                                disabled={isBusy}
-                                className="btn-primary !px-3 !py-1 text-xs bg-emerald-600 hover:bg-emerald-700 border-emerald-600"
-                              >
-                                {isBusy ? '...' : 'Accept'}
-                              </button>
                               <button
                                 type="button"
                                 onClick={() => handleReject(a.id)}
@@ -597,6 +569,7 @@ export default function DoctorDashboard() {
                 })}
               </tbody>
             </table>
+            </div>
           </>
         )}
       </div>
