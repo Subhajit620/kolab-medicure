@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import api, { apiErrorMessage } from '../../api/client';
 import { Reveal } from '../../components/motion';
+import { useToast } from '../../components/Toast';
 
-const SUGGESTED_PROMPTS = [
-  'Latest first-line options for managing hypertension',
-  'Key drug interactions to check before prescribing NSAIDs',
-  'Differential diagnosis checklist for acute chest pain',
-  'Recommended follow-up interval after a knee replacement',
+const PROMPT_CARDS = [
+  { tag: 'Guidelines', text: 'Latest first-line options for managing essential hypertension' },
+  { tag: 'Pharmacology', text: 'Key drug interactions to check before prescribing NSAIDs' },
+  { tag: 'Triage', text: 'Differential diagnosis checklist for acute chest pain' },
+  { tag: 'Follow-Up', text: 'Recommended follow-up interval after a knee replacement' },
 ];
 
 export default function DoctorAskAI() {
@@ -14,6 +15,7 @@ export default function DoctorAskAI() {
   const [messages, setMessages] = useState([]); // { role: 'user' | 'assistant' | 'error', text }
   const [busy, setBusy] = useState(false);
   const scrollRef = useRef(null);
+  const toast = useToast();
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
@@ -35,86 +37,125 @@ export default function DoctorAskAI() {
     }
   };
 
-  return (
-    <div className="max-w-2xl mx-auto space-y-4">
-      <div className="text-center">
-        <h1 className="text-2xl font-bold">Ask Gen AI</h1>
-        <p className="text-sm text-slate-500 mt-1">A quick clinical reference assistant - not a substitute for your judgment.</p>
-      </div>
+  const copyAnswer = (text) => {
+    navigator.clipboard?.writeText(text).catch(() => {});
+    toast.success('Clinical note copied.');
+  };
 
-      {messages.length === 0 ? (
-        <Reveal className="flex flex-wrap justify-center gap-2">
-          {SUGGESTED_PROMPTS.map((p) => (
+  return (
+    <div className="max-w-4xl mx-auto w-full min-w-0 space-y-4">
+      <div className="card !p-4 sm:!p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
+          <div>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-teal-50 border border-teal-200 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-teal-800">
+              Clinical Reference Assistant
+            </span>
+            <h3 className="text-base sm:text-lg font-display font-bold text-slate-900 mt-1">
+              Ask Clinical Gen AI
+            </h3>
+            <p className="text-xs text-slate-500">
+              Fast evidence-based clinical reference — always pair with your professional medical judgment.
+            </p>
+          </div>
+          {messages.length > 0 && (
             <button
-              key={p}
-              onClick={() => ask(p)}
-              className="text-xs font-medium px-3 py-2 rounded-full border border-slate-200 text-slate-600 hover:bg-slate-50 hover:border-brand-300 transition-colors text-left"
+              type="button"
+              onClick={() => setMessages([])}
+              className="btn-secondary !py-1.5 !px-3 text-xs self-start sm:self-center shrink-0"
             >
-              {p}
+              Clear chat
             </button>
-          ))}
-        </Reveal>
-      ) : (
-        <div ref={scrollRef} className="card !p-4 space-y-3 max-h-[min(26rem,50dvh)] overflow-y-auto">
-          {messages.map((m, i) => (
-            <Reveal key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-              <div
-                className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap break-words ${
-                  m.role === 'user'
-                    ? 'bg-brand-600 text-white rounded-br-sm'
-                    : m.role === 'error'
-                    ? 'bg-red-50 text-red-700 border border-red-200 rounded-bl-sm'
-                    : 'bg-slate-50 text-slate-700 border border-slate-100 rounded-bl-sm'
-                }`}
-              >
-                {m.text}
-              </div>
-            </Reveal>
-          ))}
-          {busy && (
-            <div className="flex justify-start">
-              <div className="bg-slate-50 border border-slate-100 rounded-2xl rounded-bl-sm px-4 py-2.5 flex gap-1 items-center">
-                {[0, 1, 2].map((i) => (
-                  <span key={i} className="h-1.5 w-1.5 rounded-full bg-slate-300 animate-bounce" style={{ animationDelay: `${i * 0.12}s` }} />
-                ))}
-              </div>
-            </div>
           )}
         </div>
-      )}
 
-      <div className="flex flex-col sm:flex-row gap-2">
-        <input
-          className="input min-w-0 flex-1"
-          placeholder="Ask any clinical reference question..."
-          value={question}
-          onChange={(e) => setQuestion(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && ask()}
-        />
-        <div className="flex gap-2 shrink-0">
+        {messages.length === 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 py-2">
+            {PROMPT_CARDS.map((p) => (
+              <button
+                key={p.text}
+                type="button"
+                onClick={() => ask(p.text)}
+                className="group rounded-xl border border-slate-200/90 bg-slate-50/70 hover:bg-white hover:border-teal-300 p-3.5 text-left transition-all cursor-pointer space-y-1"
+              >
+                <span className="inline-block rounded-md bg-teal-50 border border-teal-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-teal-700">
+                  {p.tag}
+                </span>
+                <p className="text-xs sm:text-sm font-medium text-slate-700 group-hover:text-slate-900 leading-snug">
+                  {p.text}
+                </p>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div ref={scrollRef} className="space-y-3 max-h-[min(28rem,54dvh)] overflow-y-auto pr-1">
+            {messages.map((m, i) => (
+              <Reveal key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                <div
+                  className={`max-w-[88%] rounded-2xl px-4 py-3 text-sm whitespace-pre-wrap break-words space-y-2 ${
+                    m.role === 'user'
+                      ? 'bg-teal-700 text-white rounded-br-sm shadow-sm'
+                      : m.role === 'error'
+                      ? 'bg-rose-50 text-rose-700 border border-rose-200 rounded-bl-sm'
+                      : 'bg-slate-50 text-slate-800 border border-slate-200/80 rounded-bl-sm'
+                  }`}
+                >
+                  <div>{m.text}</div>
+                  {m.role === 'assistant' && (
+                    <div className="pt-1 border-t border-slate-200/70 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => copyAnswer(m.text)}
+                        className="text-[11px] font-semibold text-teal-700 hover:underline cursor-pointer"
+                      >
+                        Copy response
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </Reveal>
+            ))}
+            {busy && (
+              <div className="flex justify-start">
+                <div className="bg-slate-50 border border-slate-200/80 rounded-2xl rounded-bl-sm px-4 py-3 flex gap-1.5 items-center">
+                  {[0, 1, 2].map((i) => (
+                    <span
+                      key={i}
+                      className="h-1.5 w-1.5 rounded-full bg-teal-500 animate-bounce"
+                      style={{ animationDelay: `${i * 0.12}s` }}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-slate-100">
+          <input
+            className="input min-w-0 flex-1"
+            placeholder="Ask any clinical reference, dosing, or differential question..."
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && ask()}
+          />
           <button
-            className="btn-primary flex-1 sm:flex-initial px-5 sm:px-6 disabled:opacity-40"
+            type="button"
+            className="btn-primary w-full sm:w-auto px-6 disabled:opacity-40 shrink-0"
             disabled={busy || !question.trim()}
             onClick={() => ask()}
           >
-            {busy ? '...' : 'Ask AI'}
+            {busy ? 'Thinking…' : 'Ask Copilot'}
           </button>
-          {messages.length > 0 && (
-            <button className="btn-secondary shrink-0" onClick={() => setMessages([])} title="Clear conversation">
-              Clear
-            </button>
-          )}
         </div>
       </div>
 
-      <div className="text-xs text-slate-400 border-t border-slate-100 pt-4 space-y-1">
+      <div className="rounded-xl border border-slate-200/80 bg-white/75 px-4 py-3 text-xs text-slate-500 space-y-1">
         <p>
-          <strong>Clinical responsibility:</strong> Gen AI answers are general reference material, not medical advice.
+          <strong className="text-slate-700">Clinical responsibility:</strong> AI outputs are general reference material only.
           You remain solely responsible for every diagnostic and treatment decision.
         </p>
         <p>
-          <strong>Privacy:</strong> Do not enter any identifiable patient information (name, contact details, appointment
-          or record IDs) into this box.
+          <strong className="text-slate-700">Patient privacy:</strong> Do not enter identifiable patient details (names, phone numbers, or record IDs).
         </p>
       </div>
     </div>

@@ -37,13 +37,15 @@
   --brand-900: #042F2E;
 }
 
-body {
-  @apply bg-[#E4F3FE] text-slate-900 font-sans antialiased selection:bg-sky-200 selection:text-slate-900;
-}
+@layer base {
+  body {
+    @apply bg-[#E4F3FE] text-slate-900 font-sans antialiased selection:bg-sky-200 selection:text-slate-900;
+  }
 
-h1, h2, h3, h4 {
-  @apply font-display text-slate-900 tracking-tight;
-  text-wrap: balance;
+  h1, h2, h3, h4 {
+    @apply font-display tracking-tight;
+    text-wrap: balance;
+  }
 }
 
 @layer components {
