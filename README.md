@@ -1,4 +1,4 @@
-# TuskMed Teleconsult
+# Medicure Teleconsult
 
 A web-based doctor teleconsultation platform: patients log in with WhatsApp
 OTP, manage multiple family member profiles, find a doctor (browse or

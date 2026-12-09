@@ -3,9 +3,10 @@ import { createConsultationSocket } from '../../api/socket';
 import { createAudioMeter, playMessagePing } from './audioUtils';
 
 const CONNECTION_TIMEOUT_MS = 30_000;
+const DISCONNECT_ICE_RESTART_MS = 4_000;
 
 export function useConsultationWebRTC({
-  appointmentId, role, iceServers, onConsultationEnded, onPrescriptionIssued, onJoinError, onRoomJoined,
+  appointmentId, role, iceServers, onConsultationEnded, onConsultationClosed, onPrescriptionIssued, onJoinError, onRoomJoined,
   onSessionEnded, onConnectionTimeout, onVitalsChanged,
 }) {
   const [localStream, setLocalStream] = useState(null);
@@ -38,9 +39,12 @@ export function useConsultationWebRTC({
   const screenStreamRef = useRef(null);
   const socketRef = useRef(null);
   const timeoutRef = useRef(null);
+  const disconnectRestartRef = useRef(null);
+  const pendingPeerStateRef = useRef({});
   const callbacksRef = useRef({});
   callbacksRef.current = {
     onConsultationEnded,
+    onConsultationClosed,
     onPrescriptionIssued,
     onJoinError,
     onRoomJoined,
@@ -54,7 +58,13 @@ export function useConsultationWebRTC({
     timeoutRef.current = null;
   }, []);
 
+  const clearDisconnectRestart = useCallback(() => {
+    clearTimeout(disconnectRestartRef.current);
+    disconnectRestartRef.current = null;
+  }, []);
+
   const resetPeer = useCallback(() => {
+    clearDisconnectRestart();
     const pc = pcRef.current;
     pcRef.current = null;
     targetSocketIdRef.current = null;
@@ -65,11 +75,16 @@ export function useConsultationWebRTC({
     setRemotePeer(null);
     setRemoteStream(null);
     setRemoteState({ muted: false, videoOff: false, handRaised: false });
-  }, []);
+  }, [clearDisconnectRestart]);
 
   const stopMedia = useCallback(() => {
     callActiveRef.current = false;
     clearConnectionTimeout();
+    clearDisconnectRestart();
+    pendingPeerStateRef.current = {};
+    if (socketRef.current?.connected) {
+      socketRef.current.emit('consultation:leave');
+    }
     socketRef.current?.disconnect();
     socketRef.current?.off();
     socketRef.current = null;
@@ -84,7 +99,7 @@ export function useConsultationWebRTC({
     setHandRaised(false);
     setMediaError('');
     setInCallMessages([]);
-  }, [clearConnectionTimeout, resetPeer]);
+  }, [clearConnectionTimeout, clearDisconnectRestart, resetPeer]);
 
   const endCall = useCallback(() => {
     stopMedia();
@@ -129,6 +144,11 @@ export function useConsultationWebRTC({
       pcRef.current = pc;
       targetSocketIdRef.current = peer.socketId;
       setRemotePeer(peer);
+      if (pendingPeerStateRef.current[peer.socketId]) {
+        const cached = pendingPeerStateRef.current[peer.socketId];
+        delete pendingPeerStateRef.current[peer.socketId];
+        setRemoteState((prev) => ({ ...prev, ...cached }));
+      }
       setConnectionStatus('connecting');
       waitForConnection();
 
@@ -161,26 +181,55 @@ export function useConsultationWebRTC({
       const incoming = new MediaStream();
       pc.ontrack = ({ track }) => {
         if (!active()) return;
-        incoming.addTrack(track);
+        for (const existing of incoming.getTracks()) {
+          if (existing.kind === track.kind && (existing.readyState === 'ended' || existing.id !== track.id)) {
+            incoming.removeTrack(existing);
+          }
+        }
+        if (!incoming.getTrackById(track.id)) {
+          incoming.addTrack(track);
+        }
+        track.onended = () => {
+          if (!active()) return;
+          if (incoming.getTrackById(track.id)) {
+            incoming.removeTrack(track);
+            setRemoteStream(incoming.getTracks().length ? new MediaStream(incoming.getTracks()) : null);
+          }
+        };
         setRemoteStream(new MediaStream(incoming.getTracks()));
       };
       pc.onicecandidate = ({ candidate }) => {
         if (candidate) signal({ candidate });
       };
       let restarted = false;
+      const triggerIceRestart = () => {
+        if (!active() || !caller || restarted || pc.signalingState !== 'stable') return;
+        restarted = true;
+        clearDisconnectRestart();
+        setConnectionStatus('connecting');
+        void sendOffer({ iceRestart: true });
+      };
       pc.onconnectionstatechange = () => {
         if (!active()) return;
         const state = pc.connectionState;
         if (state === 'connected') {
           restarted = false;
           clearConnectionTimeout();
+          clearDisconnectRestart();
+          emitState();
         } else {
           waitForConnection();
         }
+        if (state === 'disconnected' && caller && !restarted && disconnectRestartRef.current === null) {
+          disconnectRestartRef.current = setTimeout(() => {
+            disconnectRestartRef.current = null;
+            if (active() && pc.connectionState === 'disconnected') {
+              triggerIceRestart();
+            }
+          }, DISCONNECT_ICE_RESTART_MS);
+        }
         if (state === 'failed' && caller && !restarted && pc.signalingState === 'stable') {
-          restarted = true;
-          setConnectionStatus('connecting');
-          void sendOffer({ iceRestart: true });
+          triggerIceRestart();
           return;
         }
         setConnectionStatus(state === 'new' ? 'connecting' : state);
@@ -280,18 +329,24 @@ export function useConsultationWebRTC({
       clearConnectionTimeout();
     });
     socket.on('consultation:peer_state', ({ from, state }) => {
-      if (from === targetSocketIdRef.current) setRemoteState((prev) => ({ ...prev, ...state }));
+      if (!from || !state) return;
+      if (from === targetSocketIdRef.current) {
+        setRemoteState((prev) => ({ ...prev, ...state }));
+      } else {
+        pendingPeerStateRef.current[from] = { ...(pendingPeerStateRef.current[from] || {}), ...state };
+      }
     });
     socket.on('consultation:message', ({ message }) => {
       if (!message) return;
-      playMessagePing();
+      if (message.senderRole !== role) playMessagePing();
       sendInCallMessage(message);
     });
     socket.on('consultation:prescription', ({ prescription }) => callbacksRef.current.onPrescriptionIssued?.(prescription));
     socket.on('consultation:vitals_update', () => callbacksRef.current.onVitalsChanged?.());
-    socket.on('consultation:ended', ({ completed, message }) => {
+    socket.on('consultation:ended', ({ completed, replaced, message }) => {
       endCall();
       if (completed) callbacksRef.current.onConsultationEnded?.();
+      else if (callbacksRef.current.onConsultationClosed) callbacksRef.current.onConsultationClosed(message, { replaced: Boolean(replaced) });
       else callbacksRef.current.onJoinError?.(message);
     });
     waitForConnection();
@@ -435,7 +490,7 @@ export function useConsultationWebRTC({
     }
   }, [publishState, stopScreenShare]);
 
-  const captureSnapshot = (videoElement) => {
+  const captureSnapshot = useCallback((videoElement) => {
     if (!videoElement) return null;
     try {
       const canvas = document.createElement('canvas');
@@ -447,7 +502,7 @@ export function useConsultationWebRTC({
     } catch {
       return null;
     }
-  };
+  }, []);
 
   const sendInCallMessage = (msg) => {
     if (!msg) return;

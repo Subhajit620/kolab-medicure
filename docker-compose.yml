@@ -2,21 +2,21 @@ version: "3.8"
 services:
   db:
     image: postgres:16-alpine
-    container_name: tuskmed_db
+    container_name: medicure_db
     restart: unless-stopped
     environment:
-      POSTGRES_USER: tuskmed
-      POSTGRES_PASSWORD: tuskmed
-      POSTGRES_DB: tuskmed
+      POSTGRES_USER: medicure
+      POSTGRES_PASSWORD: medicure
+      POSTGRES_DB: medicure
     ports:
       - "5433:5432"
     volumes:
-      - tuskmed_pgdata:/var/lib/postgresql/data
+      - medicure_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U tuskmed"]
+      test: ["CMD-SHELL", "pg_isready -U medicure"]
       interval: 5s
       timeout: 5s
       retries: 10
 
 volumes:
-  tuskmed_pgdata:
+  medicure_pgdata:

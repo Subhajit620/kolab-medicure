@@ -157,13 +157,33 @@ function initIo(server, corsOrigin) {
 
         const room = 'consultation:' + appointmentId;
         if (consultation?.room === room && socket.rooms.has(room)) return;
+        const roomSocketIds = Array.from(ioInstance.sockets.adapter.rooms.get(room) || []);
+        for (const existingId of roomSocketIds) {
+          if (existingId === socket.id) continue;
+          const existingSock = ioInstance.sockets.sockets.get(existingId);
+          const existingPeer = existingSock?.data?.consultationPeer;
+          if (!existingPeer || existingPeer.role !== role) continue;
+          if (existingPeer.accountId === freshAccount.id) {
+            // Same user refreshed or reconnected from a newer tab/device:
+            // gracefully supersede the stale socket instead of locking them out.
+            existingSock.emit('consultation:ended', {
+              completed: false,
+              replaced: true,
+              message: 'You rejoined this consultation from another tab or device.',
+            });
+            if (typeof existingSock.data?.leaveConsultation === 'function') {
+              existingSock.data.leaveConsultation();
+            } else {
+              existingSock.leave(room);
+            }
+          } else {
+            socket.emit('consultation:join_error', { message: 'Another participant with this role is already in the room.' });
+            return;
+          }
+        }
         const peers = Array.from(ioInstance.sockets.adapter.rooms.get(room) || [], (id) =>
           ioInstance.sockets.sockets.get(id)?.data.consultationPeer
         ).filter(Boolean);
-        if (peers.some((peer) => peer.role === role)) {
-          socket.emit('consultation:join_error', { message: 'You already joined this consultation in another tab or device.' });
-          return;
-        }
         leaveConsultation();
         const info = {
           role,

@@ -17,7 +17,7 @@ async function compareOtp(code, hash) {
 
 function generateTicketReference() {
   const rand = crypto.randomBytes(3).toString('hex').toUpperCase();
-  return `TM-${rand}`;
+  return `MC-${rand}`;
 }
 
 module.exports = { generateOtp, hashOtp, compareOtp, generateTicketReference };

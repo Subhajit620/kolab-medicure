@@ -77,7 +77,12 @@ export default function DeviceCheckModal({
   useEffect(() => {
     stream?.getAudioTracks().forEach((track) => { track.enabled = !muted; });
     stream?.getVideoTracks().forEach((track) => { track.enabled = !videoOff; });
-    if (videoRef.current) videoRef.current.srcObject = stream;
+    if (videoRef.current) {
+      videoRef.current.srcObject = stream;
+      if (stream && !videoOff) {
+        videoRef.current.play?.().catch(() => {});
+      }
+    }
   }, [stream, muted, videoOff]);
 
   const join = () => {

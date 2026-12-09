@@ -1,9 +1,9 @@
 {
-  "name": "medicore-server",
+  "name": "medicure-server",
   "version": "1.0.0",
   "private": true,
   "type": "commonjs",
-  "description": "MediCore Solutions Teleconsult API server",
+  "description": "Medicure Teleconsult API server",
   "scripts": {
     "dev": "nodemon src/index.js",
     "start": "node src/index.js",

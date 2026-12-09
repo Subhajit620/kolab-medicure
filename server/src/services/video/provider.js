@@ -6,7 +6,7 @@ const env = require('../../config/env');
 class DailyVideoProvider {
   constructor() {
     this.apiKey = process.env.VIDEO_API_KEY || env.daily?.apiKey || '';
-    const rawDomain = process.env.VIDEO_BASE_URL || env.daily?.domain || 'tuskmed.daily.co';
+    const rawDomain = process.env.VIDEO_BASE_URL || env.daily?.domain || 'medicure.daily.co';
     this.domain = String(rawDomain).replace(/^https?:\/\//i, '').replace(/\/+$/, '');
     this.isMock = env.mock.video || !this.apiKey;
   }
@@ -14,7 +14,7 @@ class DailyVideoProvider {
   async createMeeting(appointment) {
     const compactId = String(appointment.id).replace(/[^a-zA-Z0-9]/g, '');
     const meetingId = `room_${compactId}`;
-    const roomName = `tuskmed-${compactId}`;
+    const roomName = `medicure-${compactId}`;
     const startTime = appointment.slot?.start || appointment.createdAt || new Date();
 
     if (this.isMock) {

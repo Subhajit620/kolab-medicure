@@ -53,7 +53,7 @@ async function sendWhatsAppMessage(mobile, body, options = {}) {
   if (isAiSensy) {
     const campaignName = options.campaignName || env.aisensy.apptCampaignName;
     const templateParams = options.templateParams || [body];
-    const userName = options.userName || 'MediCore User';
+    const userName = options.userName || 'Medicure User';
 
     if (env.mock.whatsapp) {
       recordOutbox({
@@ -129,7 +129,7 @@ async function sendOtp(mobile, code) {
   if (env.mock.whatsapp || !env.whatsapp.token) {
     recordOutbox({ mobile, body: '[otp template]', at: new Date().toISOString() });
     if (env.nodeEnv !== 'production') {
-      console.log(`[whatsapp:mock] -> ${mobile}: your MediCore code is ${code}`);
+      console.log(`[whatsapp:mock] -> ${mobile}: your Medicure code is ${code}`);
     }
     return { mocked: true, id: `mock_${Date.now()}` };
   }
@@ -157,7 +157,7 @@ async function sendOtp(mobile, code) {
     console.warn('[whatsapp] Real OTP send failed (token may be expired):', err.message);
     recordOutbox({ mobile, body: '[otp template]', at: new Date().toISOString(), error: err.message });
     if (env.nodeEnv !== 'production') {
-      console.log(`[whatsapp:fallback] -> ${mobile}: your MediCore code is ${code}`);
+      console.log(`[whatsapp:fallback] -> ${mobile}: your Medicure code is ${code}`);
     }
     return { mocked: true, fallback: true, id: `mock_${Date.now()}` };
   }
@@ -200,7 +200,7 @@ async function sendVideoConsultationConfirmed(mobile, { appointmentId, patientNa
   const patient = patientName || 'Patient';
   const body = `Hi ${patient}, your video consultation with Dr. ${doc} is confirmed for ${dateStr} at ${timeStr}. Join here: ${fullMeetingUrl}`;
 
-  // templateParams must match the approved tuskmed_appointment_confirmation template:
+  // templateParams must match the approved medicure_appointment_confirmation template:
   // Hi {{1}}, your appointment with Dr. {{2}} has been confirmed.
   // 📅 Date: {{3}}
   // 🕐 Time: {{4}}
@@ -260,7 +260,7 @@ async function sendDoctorAppointmentNotification(mobile, { appointmentId, doctor
   const appointmentInfo = mode === 'VIDEO' ? 'Video Consultation' : 'In-Clinic Appointment';
   const body = `Hello Dr. ${doc}, new ${appointmentInfo} booked with patient ${patient} on ${dateStr} at ${timeStr}.${fullMeetingUrl ? ` Join link: ${fullMeetingUrl}` : ''}`;
 
-  // templateParams must match the approved tuskmed_doctor_appointment template.
+  // templateParams must match the approved medicure_doctor_appointment template.
   return sendWhatsAppMessage(mobile, body, {
     userName: `Dr. ${doc}`,
     campaignName: env.aisensy.doctorApptCampaignName,
@@ -300,7 +300,7 @@ async function sendPatientReminder(mobile, { appointmentId, patientName, doctorN
 
   return sendWhatsAppMessage(mobile, body, {
     campaignName: campaignName || 'Appoinment-reminder',
-    userName: patient || 'MediCore Patient',
+    userName: patient || 'Medicure Patient',
     templateParams: [doctor, dateStr, timeStr],
   });
 }

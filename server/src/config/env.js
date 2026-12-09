@@ -34,7 +34,7 @@ module.exports = {
   clientOrigin,
   clientOrigins: clientOrigin.split(',').map((origin) => origin.trim().replace(/\/$/, '')).filter(Boolean),
   jwtSecret: jwtSecret || 'dev-secret-change-me',
-  sessionCookieName: process.env.SESSION_COOKIE_NAME || 'tuskmed_session',
+  sessionCookieName: process.env.SESSION_COOKIE_NAME || 'medicure_session',
   // The one mobile number permanently reserved for the platform admin (see
   // prisma/seed.js). Guarded in two places: auth.js provisions it as ADMIN
   // on first login instead of the usual PATIENT default, and admin.js
@@ -82,11 +82,11 @@ module.exports = {
   },
   daily: {
     apiKey: process.env.DAILY_API_KEY || '',
-    domain: process.env.DAILY_DOMAIN || 'tuskmed.daily.co',
+    domain: process.env.DAILY_DOMAIN || 'medicure.daily.co',
   },
   storage: {
     provider: process.env.STORAGE_PROVIDER || 's3',
-    bucket: process.env.S3_BUCKET || 'tuskmed-uploads',
+    bucket: process.env.S3_BUCKET || 'medicure-uploads',
     region: process.env.S3_REGION || 'ap-south-1',
     accessKeyId: process.env.S3_ACCESS_KEY_ID || '',
     secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || '',

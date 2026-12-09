@@ -57,11 +57,11 @@ async function seedDoctorDashboardDemo() {
       title: 'Dr.',
       firstName: 'Varun',
       lastName: 'Khanna',
-      email: 'varun.khanna@tuskmed.example',
+      email: 'varun.khanna@medicure.example',
       sex: 'MALE',
       dob: new Date('1979-04-12'),
       address: 'B-42, Sushant Lok Phase 1',
-      clinicLocation: 'TuskMed Ortho & Spine Clinic, Sector 15, Gurugram',
+      clinicLocation: 'Medicure Ortho & Spine Clinic, Sector 15, Gurugram',
       city: 'Gurugram',
       state: 'Haryana',
       fee: 600,
@@ -250,7 +250,7 @@ async function seedDoctorDashboardDemo() {
         mode: plan.mode,
         status: 'CONFIRMED',
         symptoms: 'Scheduled follow-up consultation.',
-        videoLink: plan.mode === 'VIDEO' ? `https://tuskmed.daily.co/tuskmed-seed-${slot.id.slice(0, 8)}` : null,
+        videoLink: plan.mode === 'VIDEO' ? `https://medicure.daily.co/medicure-seed-${slot.id.slice(0, 8)}` : null,
       },
     });
     // eslint-disable-next-line no-await-in-loop
@@ -263,7 +263,7 @@ async function seedDoctorDashboardDemo() {
 }
 
 async function main() {
-  console.log('Seeding TuskMed Teleconsult...');
+  console.log('Seeding Medicure Teleconsult...');
 
   // ---- Admin account ----
   // Fixed to the project owner's real WhatsApp number, in the app's
@@ -385,8 +385,8 @@ async function main() {
     create: {
       key: 'policies',
       value: {
-        privacyPolicyUrl: 'https://tuskmed.example/privacy',
-        termsUrl: 'https://tuskmed.example/terms',
+        privacyPolicyUrl: 'https://medicure.example/privacy',
+        termsUrl: 'https://medicure.example/terms',
       },
     },
   });

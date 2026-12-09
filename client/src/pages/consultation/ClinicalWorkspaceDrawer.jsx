@@ -126,6 +126,8 @@ export default function ClinicalWorkspaceDrawer({
   const [doctorTab, setDoctorTab] = useState('rx'); // rx | docs | chat
   const [patientTab, setPatientTab] = useState('rx'); // rx | docs | chat
   const [chatInput, setChatInput] = useState('');
+  const [sendingChat, setSendingChat] = useState(false);
+  const [chatError, setChatError] = useState('');
   const [selectedDoc, setSelectedDoc] = useState(null);
   const hydratedApptRef = useRef(null);
 
@@ -267,11 +269,24 @@ export default function ClinicalWorkspaceDrawer({
     }
   };
 
-  const handleChatSubmit = (e) => {
+  const handleChatSubmit = async (e) => {
     e.preventDefault();
-    if (!chatInput.trim()) return;
-    onSendMessage?.(chatInput.trim());
-    setChatInput('');
+    const trimmed = chatInput.trim();
+    if (!trimmed || sendingChat) return;
+    setSendingChat(true);
+    setChatError('');
+    try {
+      const ok = await onSendMessage?.(trimmed);
+      if (ok === false) {
+        setChatError('Message could not be sent. Please try again.');
+      } else {
+        setChatInput('');
+      }
+    } catch {
+      setChatError('Message could not be sent. Please try again.');
+    } finally {
+      setSendingChat(false);
+    }
   };
 
   return (
@@ -413,16 +428,24 @@ export default function ClinicalWorkspaceDrawer({
                       ))
                     )}
                   </div>
+                  {chatError && (
+                    <div className="text-[11px] text-rose-300 bg-rose-500/15 border border-rose-500/30 rounded-lg px-2.5 py-1.5">
+                      {chatError}
+                    </div>
+                  )}
                   <form onSubmit={handleChatSubmit} className="pt-2 border-t border-white/10 flex gap-2 shrink-0">
                     <input
                       type="text"
                       placeholder="Reply to patient..."
                       value={chatInput}
-                      onChange={(e) => setChatInput(e.target.value)}
+                      onChange={(e) => {
+                        setChatInput(e.target.value);
+                        if (chatError) setChatError('');
+                      }}
                       className="flex-1 bg-[#131E30] border border-white/20 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
                     />
-                    <button type="submit" disabled={!chatInput.trim()} className="btn-primary !px-3 !py-2 text-xs disabled:opacity-40">
-                      Send
+                    <button type="submit" disabled={!chatInput.trim() || sendingChat} className="btn-primary !px-3 !py-2 text-xs disabled:opacity-40">
+                      {sendingChat ? '…' : 'Send'}
                     </button>
                   </form>
                 </div>
@@ -952,16 +975,24 @@ export default function ClinicalWorkspaceDrawer({
                       )}
                     </div>
 
+                    {chatError && (
+                      <div className="text-[11px] text-rose-300 bg-rose-500/15 border border-rose-500/30 rounded-lg px-2.5 py-1.5">
+                        {chatError}
+                      </div>
+                    )}
                     <form onSubmit={handleChatSubmit} className="pt-2 border-t border-white/10 flex gap-2">
                       <input
                         type="text"
                         placeholder="Type a message..."
                         value={chatInput}
-                        onChange={(e) => setChatInput(e.target.value)}
+                        onChange={(e) => {
+                          setChatInput(e.target.value);
+                          if (chatError) setChatError('');
+                        }}
                         className="flex-1 bg-[#131E30] border border-white/20 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
                       />
-                      <button type="submit" disabled={!chatInput.trim()} className="btn-primary !px-3 !py-2 text-xs disabled:opacity-40">
-                        Send
+                      <button type="submit" disabled={!chatInput.trim() || sendingChat} className="btn-primary !px-3 !py-2 text-xs disabled:opacity-40">
+                        {sendingChat ? '…' : 'Send'}
                       </button>
                     </form>
                   </div>

@@ -7,7 +7,7 @@ const videoService = require('../services/video/videoService');
 async function createRoom(appointmentId, startTime) {
   const result = await videoService.createMeeting({ id: appointmentId, slot: { start: startTime } });
   return {
-    name: result.roomName || `tuskmed-${appointmentId.slice(0, 8)}`,
+    name: result.roomName || `medicure-${appointmentId.slice(0, 8)}`,
     url: result.meetingUrl,
     meetingId: result.meetingId,
     mocked: result.provider === 'mock',

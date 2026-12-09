@@ -38,7 +38,10 @@ function consultationWindow(appointment, now = Date.now()) {
 }
 
 function consultationIceServers(accountId, closesAt) {
-  const iceServers = [{ urls: 'stun:stun.l.google.com:19302' }];
+  const iceServers = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+  ];
   const urls = (process.env.CONSULTATION_TURN_URLS || '').split(',').map((url) => url.trim()).filter(Boolean);
   const secret = process.env.CONSULTATION_TURN_SECRET;
   if (secret && urls.length && urls.every((url) => /^turns?:\S+$/i.test(url))) {

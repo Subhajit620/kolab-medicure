@@ -1,4 +1,4 @@
-// TuskMed Teleconsult — Prisma schema
+// Medicure Teleconsult — Prisma schema
 // PostgreSQL. Run `npm run prisma:migrate` inside /server to apply.
 
 generator client {

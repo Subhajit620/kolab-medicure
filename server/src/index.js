@@ -47,7 +47,7 @@ server.on('error', (err) => {
 
 server.listen(env.port, '0.0.0.0', () => {
   // eslint-disable-next-line no-console
-  console.log(`MediCore Solutions API listening on :${env.port} (${env.nodeEnv}, mockIntegrations=${env.mockIntegrations})`);
+  console.log(`Medicure Teleconsult API listening on :${env.port} (${env.nodeEnv}, mockIntegrations=${env.mockIntegrations})`);
 });
 
 module.exports = server;

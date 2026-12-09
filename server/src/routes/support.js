@@ -9,7 +9,7 @@ const router = express.Router();
 
 const CHANNELS = [
   { type: 'whatsapp', label: 'WhatsApp', value: '+91-9000-000-000' },
-  { type: 'email', label: 'Email', value: 'support@medicoresolutions.com' },
+  { type: 'email', label: 'Email', value: 'support@medicure.com' },
   { type: 'phone', label: 'Phone', value: '1800-000-0000' },
 ];
 

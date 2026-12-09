@@ -29,6 +29,7 @@ function ConsultationSession({ id }) {
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [opensAt, setOpensAt] = useState(null);
   const [isExpired, setIsExpired] = useState(false);
+  const [sessionClosedNotice, setSessionClosedNotice] = useState(null);
   const [error, setError] = useState('');
   const [unauthorized, setUnauthorized] = useState(false);
 
@@ -101,6 +102,12 @@ function ConsultationSession({ id }) {
     onSessionEnded: refresh,
     onConsultationEnded: () => {
       setShowSummaryModal(true);
+    },
+    onConsultationClosed: (message, meta = {}) => {
+      setSessionClosedNotice({
+        message: message || 'This consultation session has ended.',
+        replaced: Boolean(meta.replaced),
+      });
     },
     onJoinError: (message) => {
       setError(message);
@@ -222,17 +229,32 @@ function ConsultationSession({ id }) {
 
   const attachLocalVideo = useCallback((element) => {
     localVideoRef.current = element;
-    if (element) element.srcObject = localStream;
+    if (element) {
+      element.srcObject = localStream;
+      if (localStream) element.play?.().catch(() => {});
+    }
   }, [localStream]);
 
   const attachRemoteVideo = useCallback((element) => {
     remoteVideoRef.current = element;
-    if (element) element.srcObject = remoteStream;
+    if (element) {
+      element.srcObject = remoteStream;
+      if (remoteStream) element.play?.().catch(() => {});
+    }
   }, [remoteStream]);
 
   const attachScreenVideo = useCallback((element) => {
-    if (element) element.srcObject = screenStream;
+    if (element) {
+      element.srcObject = screenStream;
+      if (screenStream) element.play?.().catch(() => {});
+    }
   }, [screenStream]);
+
+  useEffect(() => {
+    const syncFullscreen = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    return () => document.removeEventListener('fullscreenchange', syncFullscreen);
+  }, []);
 
   const playRemoteAudio = useCallback(() => {
     const audio = remoteAudioRef.current;
@@ -253,6 +275,23 @@ function ConsultationSession({ id }) {
     if (!account) endCall();
   }, [account, endCall]);
 
+  const toggleFullscreen = useCallback(() => {
+    if (!containerRef.current) return;
+    if (!document.fullscreenElement) {
+      containerRef.current.requestFullscreen?.().then(() => setIsFullscreen(true)).catch(() => {});
+    } else {
+      document.exitFullscreen?.().then(() => setIsFullscreen(false)).catch(() => {});
+    }
+  }, []);
+
+  const handleSnapshot = useCallback(() => {
+    const targetVideo = remoteVideoRef.current || localVideoRef.current;
+    const snap = captureSnapshot(targetVideo);
+    if (snap) {
+      setCapturedSnapshot(snap);
+    }
+  }, [captureSnapshot]);
+
   // Keyboard Shortcuts (M: Mute, V: Video, S: Screen, H: Hand, C: Capture, E: EHR, F: Fullscreen, ?: Help)
   useEffect(() => {
     if (!hasEnteredRoom || connectionStatus === 'ended') return undefined;
@@ -264,14 +303,26 @@ function ConsultationSession({ id }) {
       if (key === 'v') toggleVideo();
       if (key === 's') isScreenSharing ? stopScreenShare() : startScreenShare();
       if (key === 'h' && !isDoctor) toggleHandRaise();
-      if (key === 'c') handleCaptureSnapshot();
+      if (key === 'c') handleSnapshot();
       if (key === 'e') setShowEHRDrawer((prev) => !prev);
       if (key === 'f') toggleFullscreen();
       if (key === '?') setShowHelpModal((prev) => !prev);
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [hasEnteredRoom, connectionStatus, isScreenSharing, isDoctor, toggleMute, toggleVideo, toggleHandRaise, startScreenShare, stopScreenShare]);
+  }, [
+    hasEnteredRoom,
+    connectionStatus,
+    isScreenSharing,
+    isDoctor,
+    toggleMute,
+    toggleVideo,
+    toggleHandRaise,
+    startScreenShare,
+    stopScreenShare,
+    handleSnapshot,
+    toggleFullscreen,
+  ]);
 
   const handleJoinFromDeviceCheck = (initialConfig) => {
     if (!window.isSecureContext || !window.RTCPeerConnection) {
@@ -285,37 +336,21 @@ function ConsultationSession({ id }) {
     initCall(initialConfig);
   };
 
-  const toggleFullscreen = () => {
-    if (!containerRef.current) return;
-    if (!document.fullscreenElement) {
-      containerRef.current.requestFullscreen?.().then(() => setIsFullscreen(true)).catch(() => {});
-    } else {
-      document.exitFullscreen?.().then(() => setIsFullscreen(false)).catch(() => {});
-    }
-  };
-
-  const handleSnapshot = () => {
-    const targetVideo = remoteVideoRef.current || localVideoRef.current;
-    const snap = captureSnapshot(targetVideo);
-    if (snap) {
-      setCapturedSnapshot(snap);
-    }
-  };
-
   const handleSendMessage = async (text) => {
     try {
       const res = await api.post(`/appointments/${id}/messages`, {
         body: text,
       });
       sendInCallMessage(res.data.message);
+      return true;
     } catch {
-      // ignore
+      return false;
     }
   };
 
-
   // Leave Call
   const handleLeave = () => {
+    endCall();
     if (account?.role === 'ADMIN') {
       navigate('/admin');
     } else if (isDoctor) {
@@ -352,6 +387,47 @@ function ConsultationSession({ id }) {
       <div className="min-h-screen bg-[#070D18] flex flex-col items-center justify-center text-white space-y-4 font-sans">
         <div className="w-12 h-12 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin" />
         <p className="text-sm font-medium text-slate-300">Initializing encrypted medical video consultation…</p>
+      </div>
+    );
+  }
+
+  if (account && sessionClosedNotice) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 font-sans">
+        <div className="max-w-md w-full rounded-3xl bg-white border border-slate-200 p-8 text-center space-y-5 shadow-xl">
+          <div className="w-16 h-16 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center mx-auto text-2xl font-bold">
+            {sessionClosedNotice.replaced ? '🔄' : '⌛'}
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-xl font-black text-slate-900 font-display">
+              {sessionClosedNotice.replaced ? 'Moved to Another Tab' : 'Session Ended'}
+            </h1>
+            <p className="text-sm text-slate-600 leading-relaxed">{sessionClosedNotice.message}</p>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            {sessionClosedNotice.replaced && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSessionClosedNotice(null);
+                  setShowDeviceCheck(true);
+                  setHasEnteredRoom(false);
+                  setJoinCheck((count) => count + 1);
+                }}
+                className="flex-1 btn-primary py-3 text-sm"
+              >
+                Use This Tab
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => navigate(dashboardPath)}
+              className="flex-1 btn-secondary py-3 text-sm"
+            >
+              Return to Dashboard
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -704,10 +780,10 @@ function ConsultationSession({ id }) {
             <div className="relative min-h-0 rounded-2xl sm:rounded-[28px] overflow-hidden bg-[#111A29] border border-white/10 shadow-2xl flex items-center justify-center">
               <video
                 ref={attachRemoteVideo}
-                  muted
+                muted
                 autoPlay
                 playsInline
-                className={`w-full h-full object-cover ${remoteState.videoOff ? 'hidden' : ''}`}
+                className={`w-full h-full object-cover ${!remoteStream || remoteState.videoOff ? 'hidden' : ''}`}
               />
               {(!remoteStream || remoteState.videoOff) && (
                 <div className="text-center p-4 sm:p-6 space-y-1.5 sm:space-y-2">
@@ -730,7 +806,7 @@ function ConsultationSession({ id }) {
                 autoPlay
                 muted
                 playsInline
-                className={`w-full h-full object-contain ${videoOff && !isScreenSharing ? 'hidden' : ''}`}
+                className={`w-full h-full ${isScreenSharing ? 'object-contain' : 'object-cover'} ${videoOff && !isScreenSharing ? 'hidden' : ''}`}
                 style={{ transform: isScreenSharing ? undefined : 'scaleX(-1)' }}
               />
               {videoOff && !isScreenSharing && (
