@@ -77,6 +77,24 @@ export default function Login() {
         cleanDigits.length === 12 && cleanDigits.startsWith('91') ? cleanDigits.slice(2) : cleanDigits;
       const formattedMobile = `+91${normalized10}`;
       const res = await api.post('/auth/otp/request', { mobile: formattedMobile });
+      if (res.data.bypassed) {
+        if (res.data.needsPolicyAcceptance) {
+          setNeedsPolicy(true);
+        } else {
+          await refresh();
+          const role = res.data.account?.role;
+          if (returnTo) {
+            navigate(returnTo, { replace: true });
+          } else if (role === 'DOCTOR') {
+            navigate('/doctor', { replace: true });
+          } else if (role === 'ADMIN') {
+            navigate('/admin', { replace: true });
+          } else {
+            navigate('/patient', { replace: true });
+          }
+        }
+        return;
+      }
       setOtpId(res.data.otpId);
       const receivedCode = res.data.devCode || res.data.code || null;
       setDevCode(receivedCode);

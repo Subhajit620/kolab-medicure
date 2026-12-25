@@ -86,6 +86,21 @@ router.post('/otp/request', otpRequestLimiter, async (req, res, next) => {
       account = await prisma.account.update({ where: { id: account.id }, data: { role: 'ADMIN' } });
     }
 
+    // Opt-in direct login when BYPASS_OTP_LOGIN=true (for staging/demo deployments before OTP provider is connected)
+    if (env.bypassOtpLogin) {
+      const verifiedAccount = await prisma.account.update({
+        where: { id: account.id },
+        data: { verified: true },
+      });
+      setSessionCookie(res, verifiedAccount);
+      await audit(verifiedAccount.id, 'LOGIN_SUCCESS', { mobile: verifiedAccount.mobile, role: verifiedAccount.role, otpBypassed: true });
+      return res.json({
+        bypassed: true,
+        account: serializeAccount(verifiedAccount),
+        needsPolicyAcceptance: !verifiedAccount.acceptedPolicyAt,
+      });
+    }
+
     const code = generateOtp();
     const codeHash = await hashOtp(code);
     const expiresAt = new Date(Date.now() + env.rules.otpExpiryMinutes * 60 * 1000);

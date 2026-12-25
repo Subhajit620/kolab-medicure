@@ -47,6 +47,7 @@ module.exports = {
   // to send real OTPs while payment/video/storage stay safely mocked).
   // Defaults to false in production so live services are never silently mocked.
   mockIntegrations: bool(process.env.MOCK_INTEGRATIONS, defaultMock),
+  bypassOtpLogin: bool(process.env.BYPASS_OTP_LOGIN, false),
   mock: {
     whatsapp: bool(process.env.MOCK_WHATSAPP, bool(process.env.MOCK_INTEGRATIONS, defaultMock)),
     payment: bool(process.env.MOCK_PAYMENT, bool(process.env.MOCK_INTEGRATIONS, defaultMock)),
