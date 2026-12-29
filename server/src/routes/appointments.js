@@ -15,7 +15,13 @@ const { ApiError } = require('../utils/errors');
 const { reconcileCancelledRefund, cancellationResponse } = require('../utils/cancelledAppointmentRefund');
 const { acceptAppointment, cancelAppointment, changeAppointment } = require('../utils/appointmentTransitions');
 const { computeAge } = require('../utils/age');
-const { consultationRole, consultationPath, consultationWindow, consultationIceServers } = require('../utils/consultationAccess');
+const {
+  consultationRole,
+  consultationPath,
+  consultationWindow,
+  consultationIceServers,
+  ensureConsultationPolicyAccepted,
+} = require('../utils/consultationAccess');
 const { readPatientVitals } = require('../utils/patientVitals');
 const {
   ensureInPatientLibrary,
@@ -752,6 +758,7 @@ router.patch('/:id/reject', requireAuth, requireRole('DOCTOR'), async (req, res,
 // Join Call - pre-call window validation & instant room connectivity
 // ---------------------------------------------------------------------
 async function sendConsultationJoin(req, res, appointment, role) {
+  ensureConsultationPolicyAccepted(req.account);
   const window = consultationWindow(appointment);
   res.set('Cache-Control', 'no-store');
   if (window.ready) {

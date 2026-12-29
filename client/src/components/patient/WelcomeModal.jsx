@@ -75,7 +75,7 @@ export default function WelcomeModal({ forceOpen = false, onClose }) {
                 />
               </motion.div>
               <div className="min-w-0 flex-1">
-                <p className="text-xs font-medium text-teal-700">Welcome to MediCore Solutions</p>
+                <p className="text-xs font-medium text-teal-700">Welcome to ArogyaDisha</p>
                 <h2 className="text-lg sm:text-xl font-semibold text-slate-900 mt-0.5 break-words">Hello, {patientName}</h2>
                 <p className="text-xs text-slate-500 mt-1">
                   Your family&apos;s consultations, vitals, and report library are ready.

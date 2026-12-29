@@ -436,7 +436,6 @@ router.post('/appointments/:id/prescription', async (req, res, next) => {
       update: { medicines: entries, notes: cleanNotes, fileUrl: cleanUrl },
       create: { appointmentId: appt.id, medicines: entries, notes: cleanNotes, fileUrl: cleanUrl },
     });
-    broadcastConsultationEvent(appt.id, 'prescription:issued', { prescription });
     broadcastConsultationEvent(appt.id, 'consultation:prescription', { prescription });
     await audit(req.account?.id || null, 'PRESCRIPTION_CREATED', { appointmentId: appt.id });
     res.status(201).json({ prescription });

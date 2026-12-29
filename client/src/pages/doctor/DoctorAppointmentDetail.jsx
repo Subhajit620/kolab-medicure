@@ -34,7 +34,7 @@ function PrescriptionPreview({ doctor, patient, appt, medicines, notes }) {
           {doctor?.registrationNo && <div className="text-slate-400 text-xs">Reg. No. {doctor.registrationNo}</div>}
         </div>
         <div className="text-left sm:text-right text-slate-500">
-          <div className="font-semibold text-slate-700">MediCore Solutions</div>
+          <div className="font-semibold text-slate-700">ArogyaDisha</div>
           <div>{new Date(appt.slot.start).toLocaleDateString()}</div>
         </div>
       </div>
@@ -507,7 +507,7 @@ export default function DoctorAppointmentDetail() {
                   >
                     {!isMe && (
                       <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 mb-1">
-                        {isSystem ? '🔔 MediCore System Notification (Doctor)' : appt.patient.name}
+                        {isSystem ? '🔔 ArogyaDisha System Notification (Doctor)' : appt.patient.name}
                       </div>
                     )}
                     {renderMessageContent(m.content, isMe)}

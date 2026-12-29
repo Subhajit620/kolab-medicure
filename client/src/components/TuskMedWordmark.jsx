@@ -1,72 +1,74 @@
 import React from 'react';
 
 /**
- * MediCore Solutions Clinical Emblem & Wordmark.
+ * ArogyaDisha Official Emblem & Horizontal Brand Wordmark.
+ * Automatically adapts wordmark contrast for light headers and dark footers.
  */
 export default function TuskMedWordmark({
   className = 'h-10 w-auto',
   primaryColor = '#0F172A',
-  accentColor = '#059669',
+  accentColor, // kept for backward compatibility with callers
   showSubtitle = true,
   ...props
 }) {
+  const isDarkSurface =
+    typeof primaryColor === 'string' &&
+    ['#fff', '#ffffff', 'white'].includes(primaryColor.trim().toLowerCase());
+
+  const arogyaColor = isDarkSurface ? '#60A5FA' : '#0056B3';
+  const dishaColor = isDarkSurface ? '#F87171' : '#BE0909';
+  const subtitleColor = isDarkSurface ? '#34D399' : '#119428';
+
   return (
     <svg
-      viewBox="0 0 265 56"
+      viewBox="0 0 286 56"
       className={className}
       xmlns="http://www.w3.org/2000/svg"
       role="img"
-      aria-label="MediCore Solutions"
+      aria-label="ArogyaDisha — Digital Healthcare Platform for the Nation"
+      data-accent={accentColor || undefined}
       {...props}
     >
-      {/* Clinical Cross & Pulse Emblem */}
-      <rect x="2" y="4" width="48" height="48" rx="14" fill={accentColor} />
-      <rect
-        x="6"
-        y="8"
-        width="40"
-        height="40"
-        rx="11"
-        fill="none"
-        stroke="#FFFFFF"
-        strokeOpacity="0.22"
-        strokeWidth="1.5"
-      />
-      <path
-        d="M26 15v26M13 28h7.5l3-6 5 12 3-6H39"
-        fill="none"
-        stroke="#FFFFFF"
-        strokeWidth="2.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
+      {/* Subtle light backing on dark surfaces so the official red/blue/green emblem stays vibrant */}
+      {isDarkSurface && (
+        <rect x="1" y="2" width="52" height="52" rx="13" fill="#FFFFFF" fillOpacity="0.96" />
+      )}
+
+      {/* Official ArogyaDisha Emblem Mark */}
+      <image
+        href="/arogyadisha-mark.png"
+        x={isDarkSurface ? '5' : '1'}
+        y={isDarkSurface ? '6' : '2'}
+        width={isDarkSurface ? '44' : '52'}
+        height={isDarkSurface ? '44' : '52'}
+        preserveAspectRatio="xMidYMid meet"
       />
 
-      {/* Brand Name: MediCore */}
+      {/* Brand Wordmark: ArogyaDisha */}
       <text
         x="62"
-        y={showSubtitle ? '30' : '36'}
-        fill={primaryColor}
+        y={showSubtitle ? '31' : '37'}
         fontFamily="Sora, Inter, system-ui, -apple-system, sans-serif"
         fontWeight="800"
-        fontSize="24"
+        fontSize="26"
         letterSpacing="-0.03em"
       >
-        Medi
-        <tspan fill={accentColor}>Core</tspan>
+        <tspan fill={arogyaColor}>Arogya</tspan>
+        <tspan fill={dishaColor}>Disha</tspan>
       </text>
 
-      {/* Subtitle: SOLUTIONS */}
+      {/* Official Tagline */}
       {showSubtitle && (
         <text
           x="63"
-          y="46"
-          fill={accentColor}
+          y="46.5"
+          fill={subtitleColor}
           fontFamily="Inter, system-ui, -apple-system, sans-serif"
           fontWeight="700"
-          fontSize="10.5"
-          letterSpacing="0.22em"
+          fontSize="10.2"
+          letterSpacing="0.01em"
         >
-          SOLUTIONS
+          Digital Healthcare Platform for the Nation
         </text>
       )}
     </svg>

@@ -67,7 +67,7 @@ function PortalLink({ item, pathname, onClick, detailed = false }) {
         <span
           className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors ${
             active
-              ? 'border-teal-200 bg-teal-700 text-white shadow-2xs'
+              ? 'border-teal-200 bg-teal-700 text-white shadow-sm'
               : 'border-slate-200/80 bg-white text-slate-500 group-hover:text-teal-700'
           }`}
         >
@@ -176,6 +176,16 @@ export default function PatientLayout() {
     };
   }, [mobileNavOpen]);
 
+  // Auto-close mobile drawer when switching to desktop / desktop-on-phone viewport (>= 920px)
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 920px)');
+    const onChange = (e) => {
+      if (e.matches) setMobileNavOpen(false);
+    };
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
   async function selectPatient(id) {
     if (switching || id === activePatient?.id) return;
     setSwitching(id);
@@ -215,8 +225,8 @@ export default function PatientLayout() {
     <div className="mx-auto w-full max-w-[1360px] pb-8">
       <PatientWelcomePopup patientName={activePatient?.name} />
 
-      {/* Mobile / Tablet Web-Style Top Portal Navbar (< lg) */}
-      <div className="mb-4 space-y-2.5 lg:hidden">
+      {/* Mobile / Tablet Web-Style Top Portal Navbar (< 920px) */}
+      <div className="mb-4 space-y-2.5 min-[920px]:hidden">
         <div className="rounded-xl border border-white/80 ring-1 ring-slate-900/[0.06] bg-white/90 backdrop-blur-md px-3.5 py-2.5 shadow-card">
           <div className="flex items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -247,7 +257,7 @@ export default function PatientLayout() {
                 aria-expanded={mobileNavOpen}
                 aria-controls="patient-mobile-drawer"
                 aria-label="Open patient menu"
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-2 text-xs font-semibold text-white shadow-2xs hover:bg-teal-800 active:bg-teal-900 transition-colors cursor-pointer shrink-0"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-2 text-xs font-semibold text-white shadow-sm hover:bg-teal-800 active:bg-teal-900 transition-colors cursor-pointer shrink-0"
               >
                 <PatientIcon name="menu" className="h-4 w-4" />
                 <span>Menu</span>
@@ -270,7 +280,7 @@ export default function PatientLayout() {
                 aria-current={active ? 'page' : undefined}
                 className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors ${
                   active
-                    ? 'border-teal-700 bg-teal-700 text-white shadow-xs'
+                    ? 'border-teal-700 bg-teal-700 text-white shadow-sm'
                     : 'border-white/80 bg-white/90 text-slate-700 hover:bg-white hover:text-teal-800'
                 }`}
               >
@@ -285,7 +295,7 @@ export default function PatientLayout() {
         </nav>
       </div>
 
-      {/* User-Friendly Slide-Over Web Menu Drawer (< lg) */}
+      {/* User-Friendly Slide-Over Web Menu Drawer (< 920px) */}
       <AnimatePresence>
         {mobileNavOpen && (
           <div
@@ -293,7 +303,7 @@ export default function PatientLayout() {
             role="dialog"
             aria-modal="true"
             aria-label="Patient navigation menu"
-            className="fixed inset-0 z-50 flex lg:hidden"
+            className="fixed inset-0 z-50 flex min-[920px]:hidden"
           >
             {/* Soft Dismissible Backdrop */}
             <motion.div
@@ -316,7 +326,7 @@ export default function PatientLayout() {
               {/* Sticky Drawer Header */}
               <div className="flex items-center justify-between gap-3 border-b border-slate-100 bg-gradient-to-r from-[#F0F9FF] to-white px-4 py-3.5 shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-700 text-xs font-bold text-white shadow-2xs">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-700 text-xs font-bold text-white shadow-sm">
                     {getInitials(activePatient?.name)}
                   </div>
                   <div className="min-w-0">
@@ -413,9 +423,9 @@ export default function PatientLayout() {
         )}
       </AnimatePresence>
 
-      {/* Main Desktop Shell: Sticky Sidebar + Content (lg+) */}
-      <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[248px_minmax(0,1fr)] xl:grid-cols-[256px_minmax(0,1fr)]">
-        <aside className="hidden lg:block sticky top-20 max-h-[calc(100dvh-6rem)] overflow-y-auto space-y-3 pr-0.5">
+      {/* Main Desktop Shell: Sticky Sidebar + Content (920px+ including Desktop-on-Phone) */}
+      <div className="grid min-w-0 items-start gap-4 lg:gap-6 min-[920px]:grid-cols-[228px_minmax(0,1fr)] lg:grid-cols-[248px_minmax(0,1fr)] xl:grid-cols-[256px_minmax(0,1fr)]">
+        <aside className="hidden min-[920px]:block sticky top-20 max-h-[calc(100dvh-6rem)] overflow-y-auto space-y-3 pr-0.5">
           {/* Integrated Active Patient Switcher */}
           <div className="rounded-xl border border-white/80 ring-1 ring-slate-900/[0.06] bg-white/85 backdrop-blur-md p-3.5 shadow-card">
             <div className="flex items-center gap-3">

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" fill="none">
+  <defs>
+    <linearGradient id="skyBack" x1="0" y1="0" x2="1600" y2="900" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#BAE6FD"/>
+      <stop offset="50%" stop-color="#E0F2FE"/>
+      <stop offset="100%" stop-color="#D1FAE5"/>
+    </linearGradient>
+    <linearGradient id="sunBeam" x1="200" y1="0" x2="1050" y2="900" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="glassWall" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0284C7" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0369A1" stop-opacity="0.06"/>
+    </linearGradient>
+    <radialGradient id="softGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(1180 240) scale(460)">
+      <stop offset="0%" stop-color="#0EA5E9" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#0EA5E9" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="1600" height="900" fill="url(#skyBack)"/>
+  <rect width="1600" height="900" fill="url(#softGlow)"/>
+
+  <!-- Sunlit Architectural Glass Facade Lines -->
+  <polygon points="120,0 520,0 920,900 440,900" fill="url(#sunBeam)" opacity="0.65"/>
+  <polygon points="720,0 1020,0 1380,900 1040,900" fill="url(#sunBeam)" opacity="0.45"/>
+
+  <!-- Modern Hospital Atrium Glass Panels -->
+  <rect x="60" y="90" width="380" height="720" rx="24" fill="url(#glassWall)" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="2"/>
+  <rect x="470" y="60" width="420" height="780" rx="24" fill="url(#glassWall)" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="2"/>
+  <rect x="920" y="110" width="600" height="680" rx="24" fill="url(#glassWall)" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="2"/>
+
+  <!-- Subtle Geometric Medical Cross & Pulse Wave Motif (Text-Free) -->
+  <g opacity="0.32" transform="translate(1120, 210)">
+    <circle cx="150" cy="150" r="140" stroke="#0284C7" stroke-width="3" fill="#FFFFFF" fill-opacity="0.4"/>
+    <rect x="128" y="72" width="44" height="156" rx="14" fill="#0369A1"/>
+    <rect x="72" y="128" width="156" height="44" rx="14" fill="#0369A1"/>
+  </g>
+
+  <!-- Soft Heartbeat / ECG Line Across Background -->
+  <path d="M0 640 H460 L515 545 L565 715 L625 495 L680 670 L725 640 H1120 L1165 575 L1205 680 L1250 640 H1600"
+        stroke="#0284C7" stroke-opacity="0.34" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+
+  <!-- Soft Floating Bokeh Orbs -->
+  <circle cx="260" cy="240" r="90" fill="#FFFFFF" fill-opacity="0.45"/>
+  <circle cx="840" cy="720" r="130" fill="#38BDF8" fill-opacity="0.22"/>
+  <circle cx="1420" cy="680" r="110" fill="#FFFFFF" fill-opacity="0.42"/>
+</svg>

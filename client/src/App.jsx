@@ -69,7 +69,10 @@ export default function App() {
 
       {/* Full-screen consultation room for Video Consultations (outside portal header/footer) */}
       <Route path="/consultation/:id" element={<ConsultationRoom />} />
-      <Route path="/patient/appointments/:id/call" element={<ConsultationRoom />} />
+      <Route
+        path="/patient/appointments/:id/call"
+        element={<Protected roles={['PATIENT']}><ConsultationRoom /></Protected>}
+      />
 
       <Route element={<Layout />}>
         <Route path="/home" element={<HomeRedirect />} />

@@ -28,6 +28,9 @@ function serializeDoctor(doctor, nextSlot) {
     languages: doctor.languages,
     experienceYrs: doctor.experienceYrs,
     registrationNo: doctor.registrationNo,
+    city: doctor.city || null,
+    state: doctor.state || null,
+    clinicLocation: doctor.clinicLocation || null,
     bio: doctor.bio,
     photoUrl: doctor.photoUrl,
     // Private contact details are intentionally never included here -
@@ -68,11 +71,22 @@ router.get('/', optionalAuth, async (req, res, next) => {
       return res.status(400).json({ error: { message: 'Invalid consultation mode', code: 'INVALID_MODE' } });
     }
 
+    const searchTerm = typeof q === 'string' ? q.trim() : '';
     const doctors = await prisma.doctor.findMany({
       where: {
         active: true,
         ...(specialityId ? { specialityId: String(specialityId) } : {}),
-        ...(q ? { name: { contains: String(q), mode: 'insensitive' } } : {}),
+        ...(searchTerm
+          ? {
+              OR: [
+                { name: { contains: searchTerm, mode: 'insensitive' } },
+                { speciality: { name: { contains: searchTerm, mode: 'insensitive' } } },
+                { city: { contains: searchTerm, mode: 'insensitive' } },
+                { clinicLocation: { contains: searchTerm, mode: 'insensitive' } },
+                { registrationNo: { contains: searchTerm, mode: 'insensitive' } },
+              ],
+            }
+          : {}),
       },
       include: { speciality: true },
       orderBy: { rating: 'desc' },

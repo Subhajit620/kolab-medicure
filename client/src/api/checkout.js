@@ -33,7 +33,7 @@ export async function checkoutPayment(order, patient) {
       order_id: order.id,
       amount: order.amount,
       currency: order.currency,
-      name: 'MediCore Solutions',
+      name: 'ArogyaDisha',
       description: 'Consultation booking',
       prefill: { name: patient.name, contact: patient.mobile },
       handler: (response) => resolve({

@@ -32,7 +32,29 @@ function readCookie(header, name) {
 function isAllowedSocketOrigin(req, corsOrigin) {
   const origin = req.headers.origin;
   if (!origin || corsOrigin === true) return true;
-  if ([].concat(corsOrigin).includes(origin)) return true;
+  const allowedList = [].concat(corsOrigin);
+  if (allowedList.includes(origin)) return true;
+  try {
+    const incoming = new URL(origin);
+    const altHost = incoming.hostname.startsWith('www.')
+      ? incoming.hostname.slice(4)
+      : `www.${incoming.hostname}`;
+    const altOrigin = `${incoming.protocol}//${altHost}${incoming.port ? `:${incoming.port}` : ''}`;
+    if (allowedList.includes(altOrigin)) return true;
+    if (env.nodeEnv !== 'production') {
+      if (
+        incoming.hostname === 'localhost' ||
+        incoming.hostname === '127.0.0.1' ||
+        /^192\.168\.\d{1,3}\.\d{1,3}$/.test(incoming.hostname) ||
+        /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(incoming.hostname) ||
+        /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(incoming.hostname)
+      ) {
+        return true;
+      }
+    }
+  } catch {
+    // ignore malformed origin
+  }
   const host = req.headers.host;
   if (host) {
     const proto = (req.headers['x-forwarded-proto'] || (req.socket?.encrypted ? 'https' : 'http')).split(',')[0].trim();
@@ -55,7 +77,12 @@ function initIo(server, corsOrigin) {
 
   ioInstance.use(async (socket, next) => {
     try {
-      const token = readCookie(socket.handshake.headers.cookie, env.sessionCookieName);
+      const authHeader = String(socket.handshake.headers?.authorization || '').trim();
+      const bearerToken = /^Bearer\s+/i.test(authHeader) ? authHeader.replace(/^Bearer\s+/i, '').trim() : null;
+      const token =
+        readCookie(socket.handshake.headers.cookie, env.sessionCookieName) ||
+        (typeof socket.handshake.auth?.token === 'string' && socket.handshake.auth.token.trim()) ||
+        bearerToken;
       if (token) {
         const session = await verifySession(token);
         if (session) {
@@ -146,6 +173,12 @@ function initIo(server, corsOrigin) {
         const role = consultationRole(freshAccount, appointment);
         if (!role || !session || +session.expiresAt <= Date.now() || await isSessionRevoked(session.id)) {
           socket.emit('consultation:join_error', { message: 'You are not authorized to join this consultation.' });
+          return;
+        }
+        if (freshAccount.acceptedPolicyAt === null) {
+          socket.emit('consultation:join_error', {
+            message: 'Please accept the Privacy Policy and Teleconsultation Terms before joining a consultation.',
+          });
           return;
         }
         if (!socket.connected || attempt !== joinAttempt) return;
@@ -310,6 +343,23 @@ function disconnectSession(sessionId) {
   sockets.disconnectSockets(true);
 }
 
+function disconnectAccountConsultations(accountId, message = 'This consultation has ended.') {
+  if (!ioInstance || !accountId) return;
+  const affectedAppointmentIds = new Set();
+  for (const sock of ioInstance.sockets.sockets.values()) {
+    const peer = sock.data?.consultationPeer;
+    if (peer?.accountId === accountId && peer?.appointmentId) {
+      affectedAppointmentIds.add(peer.appointmentId);
+    }
+  }
+  for (const appointmentId of affectedAppointmentIds) {
+    endConsultationRoom(appointmentId, { completed: false, message });
+  }
+  const accountSockets = ioInstance.in('account:' + accountId);
+  accountSockets.emit('session:revoked');
+  accountSockets.disconnectSockets(true);
+}
+
 function broadcastPatientVitalsChange(patientId) {
   if (!ioInstance) return;
   const rooms = new Set();
@@ -331,6 +381,7 @@ module.exports = {
   broadcastConsultationEventToRole,
   endConsultationRoom,
   disconnectSession,
+  disconnectAccountConsultations,
   broadcastPatientVitalsChange,
   broadcastPatientProfileChange,
 };

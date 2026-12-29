@@ -26,7 +26,9 @@ if (
 }
 
 const defaultMock = nodeEnv !== 'production';
-const rawReservedAdmin = process.env.RESERVED_ADMIN_MOBILE || (nodeEnv === 'production' ? '' : '8101421053');
+const rawReservedAdmin = process.env.RESERVED_ADMIN_MOBILE || '8101421053';
+const adminLoginId = (process.env.ADMIN_UID || '8101421053').trim();
+const adminPassword = process.env.ADMIN_PASSWORD || 'Saha@123';
 
 module.exports = {
   nodeEnv,
@@ -35,14 +37,11 @@ module.exports = {
   clientOrigins: clientOrigin.split(',').map((origin) => origin.trim().replace(/\/$/, '')).filter(Boolean),
   jwtSecret: jwtSecret || 'dev-secret-change-me',
   sessionCookieName: process.env.SESSION_COOKIE_NAME || 'medicure_session',
-  // The one mobile number permanently reserved for the platform admin (see
-  // prisma/seed.js). Guarded in two places: auth.js provisions it as ADMIN
-  // on first login instead of the usual PATIENT default, and admin.js
-  // refuses to onboard a doctor under this number (which would otherwise
-  // silently downgrade the admin account's role).
-  // Normalized regardless of how it's written in .env, so "8101421053" and
-  // "+918101421053" are guaranteed to match the same canonical value.
+  // Platform admin credentials (UID + password). Mobile is normalized so
+  // "8101421053" and "+918101421053" resolve to the same canonical account.
   reservedAdminMobile: rawReservedAdmin ? normalizeMobile(rawReservedAdmin) : '',
+  adminLoginId,
+  adminPassword,
   // Global default, overridable per integration below (e.g. MOCK_WHATSAPP=false
   // to send real OTPs while payment/video/storage stay safely mocked).
   // Defaults to false in production so live services are never silently mocked.

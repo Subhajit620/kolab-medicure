@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams, Link } from 'react-router-dom';
+import { Navigate, useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import api, { apiErrorMessage } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { motion, AnimatePresence } from '../../components/motion';
@@ -10,12 +10,15 @@ import { useConsultationWebRTC } from './useConsultationWebRTC';
 
 export default function ConsultationRoom() {
   const { id } = useParams();
-  return <ConsultationSession key={id} id={id} />;
+  const { account } = useAuth();
+  const sessionKey = `${id}:${account?.id || 'guest'}:${account?.role || 'none'}`;
+  return <ConsultationSession key={sessionKey} id={id} />;
 }
 
 function ConsultationSession({ id }) {
   const navigate = useNavigate();
-  const { account, loading: authLoading, refresh } = useAuth();
+  const [searchParams] = useSearchParams();
+  const { account, loading: authLoading, refresh, switchActivePatient } = useAuth();
 
   const [loading, setLoading] = useState(true);
   const [appointment, setAppointment] = useState(null);
@@ -63,6 +66,12 @@ function ConsultationSession({ id }) {
 
   const isDoctor = (participantRole || account?.role) === 'DOCTOR';
   const dashboardPath = account?.role === 'ADMIN' ? '/admin' : isDoctor ? '/doctor' : '/patient';
+  const roleHintParam = String(searchParams.get('role') || '').trim().toLowerCase();
+  const loginRoleQuery = ['doctor', 'patient', 'admin'].includes(roleHintParam) ? `?role=${roleHintParam}` : '';
+  const accountId = account?.id || null;
+  const accountRole = account?.role || null;
+  const activePatientId = account?.activePatientId || null;
+  const acceptedPolicy = account?.acceptedPolicy;
 
   // WebRTC & Real-Time Signaling Hook
   const {
@@ -91,7 +100,7 @@ function ConsultationSession({ id }) {
     sendInCallMessage,
   } = useConsultationWebRTC({
     appointmentId: id,
-    role: participantRole,
+    role: participantRole || accountRole,
     iceServers,
     onRoomJoined: () => {
       setRoomJoins((count) => count + 1);
@@ -122,7 +131,7 @@ function ConsultationSession({ id }) {
 
   // Load appointment metadata and join authorization
   useEffect(() => {
-    if (authLoading || !account) return undefined;
+    if (authLoading || !accountId || acceptedPolicy === false) return undefined;
     let isMounted = true;
     if (joinCheck === 0) setLoading(true);
     setError('');
@@ -131,9 +140,17 @@ function ConsultationSession({ id }) {
       .get(`/appointments/${id}/join`)
       .then((res) => {
         if (!isMounted) return;
-        setAppointment(res.data.appointment);
+        const appt = res.data.appointment;
+        setAppointment(appt);
         setParticipantRole(res.data.role);
         setUnauthorized(false);
+        if (
+          res.data.role === 'PATIENT' &&
+          appt?.patient?.id &&
+          appt.patient.id !== activePatientId
+        ) {
+          switchActivePatient(appt.patient.id).catch(() => {});
+        }
         if (res.data.expired) {
           setIsExpired(true);
           setReady(false);
@@ -169,11 +186,12 @@ function ConsultationSession({ id }) {
     return () => {
       isMounted = false;
     };
-  }, [id, account, authLoading, joinCheck]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, accountId, accountRole, acceptedPolicy, authLoading, joinCheck]);
 
   // Reload missed updates each time the socket is admitted to the room.
   useEffect(() => {
-    if (!id || !ready || unauthorized || !account) return undefined;
+    if (!id || !ready || unauthorized || !accountId) return undefined;
     const controller = new AbortController();
     const revision = prescriptionRevision.current;
     api
@@ -192,10 +210,10 @@ function ConsultationSession({ id }) {
         .catch(() => {});
     }
     return () => controller.abort();
-  }, [id, ready, unauthorized, account, roomJoins]);
+  }, [id, ready, unauthorized, accountId, roomJoins]);
 
   useEffect(() => {
-    if (!vitalsRefresh || unauthorized || !account || connectionStatus === 'ended') return undefined;
+    if (!vitalsRefresh || unauthorized || !accountId || connectionStatus === 'ended') return undefined;
     const controller = new AbortController();
     api.get(`/appointments/${id}/vitals`, { signal: controller.signal })
       .then(({ data }) => {
@@ -209,7 +227,7 @@ function ConsultationSession({ id }) {
         setVitalsUnavailable(true);
       });
     return () => controller.abort();
-  }, [id, account, unauthorized, vitalsRefresh, connectionStatus]);
+  }, [id, accountId, unauthorized, vitalsRefresh, connectionStatus]);
 
   // Track consultation call timer
   useEffect(() => {
@@ -382,6 +400,16 @@ function ConsultationSession({ id }) {
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
+  if (account && account.acceptedPolicy === false) {
+    return (
+      <Navigate
+        to={`/login?role=${String(account.role || 'patient').toLowerCase()}`}
+        state={{ consultationPath: `/consultation/${encodeURIComponent(id)}` }}
+        replace
+      />
+    );
+  }
+
   if (authLoading || (account && loading)) {
     return (
       <div className="min-h-screen bg-[#070D18] flex flex-col items-center justify-center text-white space-y-4 font-sans">
@@ -469,7 +497,13 @@ function ConsultationSession({ id }) {
               Return to Dashboard
             </button>
           ) : (
-            <Link to="/login" state={{ consultationPath: `/consultation/${encodeURIComponent(id)}` }} className="w-full btn-primary py-3">Sign in</Link>
+            <Link
+              to={`/login${loginRoleQuery}`}
+              state={{ consultationPath: `/consultation/${encodeURIComponent(id)}` }}
+              className="w-full btn-primary py-3"
+            >
+              Sign in
+            </Link>
           )}
         </div>
       </div>
@@ -496,7 +530,7 @@ function ConsultationSession({ id }) {
               <div><strong className="text-slate-900">Scheduled:</strong> {new Date(appointment.slot.start).toLocaleString()}</div>
             )}
           </div>
-          <button onClick={() => navigate(isDoctor ? '/doctor' : '/patient')} className="w-full btn-primary py-3 text-sm">
+          <button onClick={() => navigate(dashboardPath)} className="w-full btn-primary py-3 text-sm">
             Back to Dashboard
           </button>
         </div>
@@ -526,7 +560,7 @@ function ConsultationSession({ id }) {
               <div><strong className="text-slate-900">Scheduled:</strong> {new Date(appointment.slot.start).toLocaleString()}</div>
             )}
           </div>
-          <button onClick={() => navigate(isDoctor ? '/doctor' : '/patient')} className="w-full btn-secondary py-3 text-sm">
+          <button onClick={() => navigate(dashboardPath)} className="w-full btn-secondary py-3 text-sm">
             Back to Dashboard
           </button>
         </div>
@@ -565,7 +599,7 @@ function ConsultationSession({ id }) {
       {/* 1. TOP HEADER BAR */}
       <header className="h-14 sm:h-16 px-2.5 sm:px-6 bg-[#0E1726]/95 backdrop-blur-md border-b border-white/10 flex items-center justify-between gap-2 z-20 shrink-0">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-emerald-600 text-white flex items-center justify-center font-bold text-xs sm:text-sm shadow-xs shrink-0">
+          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-emerald-600 text-white flex items-center justify-center font-bold text-xs sm:text-sm shadow-sm shrink-0">
             {isDoctor ? '👨‍⚕️' : '🩺'}
           </div>
           <div className="min-w-0">
@@ -837,13 +871,18 @@ function ConsultationSession({ id }) {
           vitalsUnavailable={vitalsUnavailable}
           messages={inCallMessages}
           onSendMessage={handleSendMessage}
-          onPrescriptionIssued={() => {
-            api
-              .get(`/appointments/${id}`)
-              .then((res) => {
-                if (res.data?.appointment) setAppointment(res.data.appointment);
-              })
-              .catch(() => {});
+          onPrescriptionIssued={(savedPrescription) => {
+            if (savedPrescription) {
+              prescriptionRevision.current += 1;
+              setAppointment((prev) => (prev ? { ...prev, prescription: savedPrescription } : prev));
+            } else {
+              api
+                .get(`/appointments/${id}`)
+                .then((res) => {
+                  if (res.data?.appointment) setAppointment(res.data.appointment);
+                })
+                .catch(() => {});
+            }
             if (!isDoctor) setRxAlertBanner(true);
           }}
         />
@@ -1039,7 +1078,7 @@ function ConsultationSession({ id }) {
                   type="button"
                   onClick={handleEndConsultation}
                   disabled={actionBusy}
-                  className="btn bg-red-600 hover:bg-red-700 text-white font-bold flex-1 py-3 rounded-xl shadow-xs cursor-pointer"
+                  className="btn bg-red-600 hover:bg-red-700 text-white font-bold flex-1 py-3 rounded-xl shadow-sm cursor-pointer"
                 >
                   {actionBusy ? 'Finalizing…' : 'End Consultation'}
                 </button>

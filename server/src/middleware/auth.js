@@ -36,12 +36,31 @@ async function revokeSession({ id }) {
   ]);
 }
 
+function isHttpsRequest(req) {
+  if (!req) return false;
+  if (req.secure) return true;
+  const proto = String(req.headers?.['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  return proto === 'https';
+}
+
 function cookieOptions(res) {
   return {
     httpOnly: true,
-    secure: env.nodeEnv === 'production' || Boolean(res.req?.secure),
+    path: '/',
+    secure: isHttpsRequest(res.req),
     sameSite: 'lax',
   };
+}
+
+function extractRequestToken(req) {
+  const cookieToken = req.cookies?.[env.sessionCookieName];
+  if (cookieToken) return cookieToken;
+  const authHeader = String(req.headers?.authorization || '').trim();
+  if (/^Bearer\s+/i.test(authHeader)) {
+    const bearer = authHeader.replace(/^Bearer\s+/i, '').trim();
+    if (bearer) return bearer;
+  }
+  return null;
 }
 
 function setSessionCookie(res, account) {
@@ -50,6 +69,7 @@ function setSessionCookie(res, account) {
     ...cookieOptions(res),
     maxAge: 7 * 24 * 60 * 60 * 1000,
   });
+  return token;
 }
 
 function clearSessionCookie(res) {
@@ -65,7 +85,7 @@ async function isDoctorAccountInactive(account) {
 /** Requires a valid session; attaches req.account (fresh from DB). */
 async function requireAuth(req, res, next) {
   try {
-    const token = req.cookies?.[env.sessionCookieName];
+    const token = extractRequestToken(req);
     if (!token) throw new ApiError(401, 'Not authenticated', 'NO_SESSION');
     const session = await verifySession(token);
     if (!session) throw new ApiError(401, 'Session expired or invalid', 'BAD_SESSION');
@@ -76,6 +96,7 @@ async function requireAuth(req, res, next) {
     }
     req.account = account;
     req.session = session;
+    req.sessionToken = token;
     next();
   } catch (err) {
     next(err);
@@ -95,10 +116,10 @@ function requireRole(...roles) {
   };
 }
 
-/** Attaches req.account if a valid session cookie is present; otherwise continues as guest. */
+/** Attaches req.account if a valid session cookie or Bearer token is present; otherwise continues as guest. */
 async function optionalAuth(req, res, next) {
   try {
-    const token = req.cookies?.[env.sessionCookieName];
+    const token = extractRequestToken(req);
     if (!token) return next();
     const session = await verifySession(token);
     if (!session) return next();
@@ -106,6 +127,7 @@ async function optionalAuth(req, res, next) {
     if (account && !(await isDoctorAccountInactive(account))) {
       req.account = account;
       req.session = session;
+      req.sessionToken = token;
     }
     return next();
   } catch {
@@ -115,5 +137,5 @@ async function optionalAuth(req, res, next) {
 
 module.exports = {
   signSession, verifySession, isSessionRevoked, revokeSession, revokedSessionPrefix,
-  setSessionCookie, clearSessionCookie, requireAuth, optionalAuth, requireRole,
+  extractRequestToken, setSessionCookie, clearSessionCookie, requireAuth, optionalAuth, requireRole,
 };

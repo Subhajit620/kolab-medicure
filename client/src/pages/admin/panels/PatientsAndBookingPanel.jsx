@@ -239,13 +239,16 @@ export default function PatientsAndBookingPanel({ onMetricsSync }) {
     [slots, slotId]
   );
 
-  const activeVideoAppointments = useMemo(
-    () =>
-      appointments
-        .filter((a) => a.mode === 'VIDEO' && a.status !== 'CANCELLED')
-        .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)),
-    [appointments]
-  );
+  const activeVideoAppointments = useMemo(() => {
+    const now = Date.now();
+    return appointments
+      .filter((a) => {
+        if (a.mode !== 'VIDEO' || a.status !== 'CONFIRMED') return false;
+        const startMs = new Date(a.slot?.start || a.createdAt).getTime();
+        return Number.isFinite(startMs) && now <= startMs + 120 * 60 * 1000;
+      })
+      .sort((a, b) => new Date(a.slot?.start || a.createdAt || 0) - new Date(b.slot?.start || b.createdAt || 0));
+  }, [appointments]);
 
   const filteredVideoLinks = useMemo(() => {
     const q = linkSearch.trim().toLowerCase();
@@ -474,12 +477,17 @@ export default function PatientsAndBookingPanel({ onMetricsSync }) {
     return `${window.location.origin}/consultation/${appt.id}`;
   };
 
+  const getDoctorJoinUrl = (appt) => {
+    if (!appt?.id) return '';
+    return `${window.location.origin}/consultation/${appt.id}?role=DOCTOR`;
+  };
+
   const shareToWhatsApp = (appt) => {
     const url = getPatientJoinUrl(appt);
     const patientName = appt?.patient?.name || 'Patient';
     const doctorName = appt?.doctor?.name || 'Doctor';
     const when = new Date(appt?.slot?.start || appt?.createdAt).toLocaleString('en-IN');
-    const text = `Hello ${patientName}, your MediCore Solutions Video Consultation with ${doctorName} is scheduled for ${when}.\n\nJoin your consultation here:\n${url}`;
+    const text = `Hello ${patientName}, your ArogyaDisha Video Consultation with ${doctorName} is scheduled for ${when}.\n\nJoin your consultation here:\n${url}`;
     const digits = String(appt?.patient?.mobile || '').replace(/[^\d]/g, '');
     const waPhone = digits.length === 10 ? `91${digits}` : digits;
     const waUrl = waPhone
@@ -1444,6 +1452,7 @@ export default function PatientsAndBookingPanel({ onMetricsSync }) {
             <div className="space-y-2.5">
               {filteredVideoLinks.map((a) => {
                 const joinUrl = getPatientJoinUrl(a);
+                const doctorUrl = getDoctorJoinUrl(a);
                 return (
                   <div
                     key={a.id}
@@ -1464,26 +1473,46 @@ export default function PatientsAndBookingPanel({ onMetricsSync }) {
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-teal-700 shrink-0">Join URL</span>
-                        <input
-                          type="text"
-                          readOnly
-                          value={joinUrl}
-                          onClick={(e) => e.target.select()}
-                          className="w-full bg-transparent font-mono text-xs text-slate-700 focus:outline-none truncate"
-                        />
+                      <div className="grid sm:grid-cols-2 gap-2">
+                        <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 shrink-0">Patient URL</span>
+                          <input
+                            type="text"
+                            readOnly
+                            value={joinUrl}
+                            onClick={(e) => e.target.select()}
+                            className="w-full bg-transparent font-mono text-xs text-slate-700 focus:outline-none truncate"
+                          />
+                        </div>
+                        <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-teal-700 shrink-0">Doctor URL</span>
+                          <input
+                            type="text"
+                            readOnly
+                            value={doctorUrl}
+                            onClick={(e) => e.target.select()}
+                            className="w-full bg-transparent font-mono text-xs text-slate-700 focus:outline-none truncate"
+                          />
+                        </div>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0 flex-wrap">
                       <button
                         type="button"
-                        onClick={() => copyText(joinUrl, `Joining link for ${a.patient?.name || 'patient'}`)}
-                        className="btn-secondary !py-2 !px-3.5 text-xs"
+                        onClick={() => copyText(joinUrl, `Patient link for ${a.patient?.name || 'patient'}`)}
+                        className="btn-secondary !py-2 !px-3 text-xs"
                       >
                         <Icon path={ICONS.copy} className="h-3.5 w-3.5" />
-                        <span>Copy Link</span>
+                        <span>Patient Link</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => copyText(doctorUrl, `Doctor link for ${a.doctor?.name || 'doctor'}`)}
+                        className="btn-secondary !py-2 !px-3 text-xs"
+                      >
+                        <Icon path={ICONS.copy} className="h-3.5 w-3.5" />
+                        <span>Doctor Link</span>
                       </button>
                       <button
                         type="button"

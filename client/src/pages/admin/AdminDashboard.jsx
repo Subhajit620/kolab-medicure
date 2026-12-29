@@ -199,6 +199,16 @@ export default function AdminDashboard() {
     };
   }, [mobileMenuOpen]);
 
+  // Auto-close mobile drawer when switching to desktop / desktop-on-phone viewport (>= 920px)
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 920px)');
+    const onChange = (e) => {
+      if (e.matches) setMobileMenuOpen(false);
+    };
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
   const selectTab = useCallback((key) => {
     setTab(key);
     setMobileMenuOpen(false);
@@ -251,11 +261,13 @@ export default function AdminDashboard() {
 
         <div
           className={`grid grid-cols-1 ${
-            collapsed ? 'lg:grid-cols-[78px_minmax(0,1fr)]' : 'lg:grid-cols-[248px_minmax(0,1fr)] xl:grid-cols-[268px_minmax(0,1fr)]'
-          } gap-5 xl:gap-6 items-start transition-all duration-300`}
+            collapsed
+              ? 'min-[920px]:grid-cols-[78px_minmax(0,1fr)]'
+              : 'min-[920px]:grid-cols-[224px_minmax(0,1fr)] lg:grid-cols-[248px_minmax(0,1fr)] xl:grid-cols-[268px_minmax(0,1fr)]'
+          } gap-4 lg:gap-5 xl:gap-6 items-start transition-all duration-300`}
         >
-          {/* Mobile & Tablet Web-Style Top Bar + Horizontal Module Strip (< lg) */}
-          <div className="lg:hidden space-y-2.5 min-w-0">
+          {/* Mobile & Tablet Web-Style Top Bar + Horizontal Module Strip (< 920px) */}
+          <div className="min-[920px]:hidden space-y-2.5 min-w-0">
             <div className="rounded-xl border border-white/85 bg-white/90 backdrop-blur-md shadow-card ring-1 ring-slate-900/[0.06] px-3.5 py-2.5">
               <div className="flex items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -319,14 +331,14 @@ export default function AdminDashboard() {
             </nav>
           </div>
 
-          {/* Mobile Slide-Over Web Sidebar Drawer (< lg) */}
+          {/* Mobile Slide-Over Web Sidebar Drawer (< 920px) */}
           <AnimatePresence>
             {mobileMenuOpen && (
               <div
                 role="dialog"
                 aria-modal="true"
                 aria-label="Admin navigation drawer"
-                className="fixed inset-0 z-50 flex lg:hidden"
+                className="fixed inset-0 z-50 flex min-[920px]:hidden"
               >
                 <motion.div
                   initial={{ opacity: 0 }}
@@ -349,7 +361,7 @@ export default function AdminDashboard() {
                         <Icon path={ICONS.overview} className="h-5 w-5" />
                       </div>
                       <div className="min-w-0">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-teal-700">MediCore</p>
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-teal-700">ArogyaDisha</p>
                         <p className="truncate text-sm font-bold text-slate-900">Admin Control Desk</p>
                       </div>
                     </div>
@@ -426,8 +438,8 @@ export default function AdminDashboard() {
             )}
           </AnimatePresence>
 
-          {/* Desktop Clinical Executive Sidebar (lg+) */}
-          <aside className="hidden lg:flex flex-col rounded-2xl border border-white/85 ring-1 ring-slate-900/[0.06] bg-white/88 backdrop-blur-md shadow-card p-3 space-y-3.5 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto">
+          {/* Desktop Clinical Executive Sidebar (920px+ including Desktop-on-Phone) */}
+          <aside className="hidden min-[920px]:flex flex-col rounded-2xl border border-white/85 ring-1 ring-slate-900/[0.06] bg-white/88 backdrop-blur-md shadow-card p-3 space-y-3.5 min-[920px]:sticky min-[920px]:top-20 min-[920px]:max-h-[calc(100dvh-6rem)] min-[920px]:overflow-y-auto">
             {/* Console Brand Header */}
             <div className={`rounded-xl bg-gradient-to-br from-slate-900 via-slate-800 to-teal-950 text-white ${collapsed ? 'p-2 flex justify-center' : 'p-3.5'} flex items-center gap-3`}>
               <div className="h-9 w-9 shrink-0 rounded-xl bg-teal-500/20 border border-teal-400/35 text-teal-300 flex items-center justify-center">

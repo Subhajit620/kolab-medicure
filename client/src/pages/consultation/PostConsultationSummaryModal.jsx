@@ -81,14 +81,14 @@ export default function PostConsultationSummaryModal({
             <button
               type="button"
               onClick={() => navigate(appointment?.id ? `/doctor/appointments/${appointment.id}` : '/doctor')}
-              className="btn-primary flex-1 py-3.5 text-sm font-bold shadow-xs cursor-pointer"
+              className="btn-primary flex-1 py-3.5 text-sm font-bold shadow-sm cursor-pointer"
             >
               View Consultation Record &rarr;
             </button>
           ) : (
             <Link
               to="/patient/past-records"
-              className="btn-primary flex-1 py-3.5 text-sm font-bold shadow-xs text-center inline-block"
+              className="btn-primary flex-1 py-3.5 text-sm font-bold shadow-sm text-center inline-block"
             >
               View Prescription &amp; Records &rarr;
             </Link>

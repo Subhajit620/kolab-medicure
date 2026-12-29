@@ -38,8 +38,17 @@
 }
 
 @layer base {
+  html {
+    max-width: 100%;
+    overflow-x: clip;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
   body {
     @apply bg-[#E4F3FE] text-slate-900 font-sans antialiased selection:bg-sky-200 selection:text-slate-900;
+    max-width: 100%;
+    overflow-x: clip;
   }
 
   h1, h2, h3, h4 {

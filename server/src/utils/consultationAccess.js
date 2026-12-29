@@ -53,4 +53,20 @@ function consultationIceServers(accountId, closesAt) {
   return iceServers;
 }
 
-module.exports = { consultationRole, consultationPath, consultationWindow, consultationIceServers };
+function ensureConsultationPolicyAccepted(account) {
+  if (account && account.acceptedPolicyAt === null) {
+    throw new ApiError(
+      403,
+      'Please accept the Privacy Policy and Teleconsultation Terms before joining a consultation.',
+      'POLICY_NOT_ACCEPTED'
+    );
+  }
+}
+
+module.exports = {
+  consultationRole,
+  consultationPath,
+  consultationWindow,
+  consultationIceServers,
+  ensureConsultationPolicyAccepted,
+};

@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" fill="none">
+  <defs>
+    <linearGradient id="ecoBg" x1="0" y1="0" x2="1280" y2="720" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0F2FE"/>
+      <stop offset="50%" stop-color="#EFF8FF"/>
+      <stop offset="100%" stop-color="#E4F3FE"/>
+    </linearGradient>
+    <radialGradient id="ecoOrb1" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(640 330) scale(420)">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="ecoOrb2" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(220 560) scale(340)">
+      <stop offset="0%" stop-color="#0EA5E9" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#0EA5E9" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="ecoOrb3" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(1060 540) scale(360)">
+      <stop offset="0%" stop-color="#7DD3FC" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#7DD3FC" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ecoTri" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0369A1"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <filter id="hubShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="18" stdDeviation="24" flood-color="#0F172A" flood-opacity="0.12"/>
+    </filter>
+    <filter id="nodeShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#0369A1" flood-opacity="0.10"/>
+    </filter>
+  </defs>
+
+  <!-- Soft Tri-Color Canvas -->
+  <rect width="1280" height="720" fill="url(#ecoBg)"/>
+  <rect width="1280" height="720" fill="url(#ecoOrb1)"/>
+  <rect width="1280" height="720" fill="url(#ecoOrb2)"/>
+  <rect width="1280" height="720" fill="url(#ecoOrb3)"/>
+
+  <!-- Concentric Orbit Rings -->
+  <circle cx="640" cy="316" r="185" stroke="#0284C7" stroke-opacity="0.16" stroke-width="2" stroke-dasharray="8 8"/>
+  <circle cx="640" cy="316" r="295" stroke="#10B981" stroke-opacity="0.16" stroke-width="2" stroke-dasharray="10 10"/>
+  <circle cx="640" cy="316" r="410" stroke="#E11D48" stroke-opacity="0.12" stroke-width="1.5"/>
+
+  <!-- Connecting Gradient Lines -->
+  <g stroke-width="3" stroke-linecap="round" opacity="0.55">
+    <line x1="640" y1="316" x2="290" y2="176" stroke="#0284C7"/>
+    <line x1="640" y1="316" x2="990" y2="176" stroke="#10B981"/>
+    <line x1="640" y1="316" x2="245" y2="452" stroke="#E11D48"/>
+    <line x1="640" y1="316" x2="1035" y2="452" stroke="#0284C7"/>
+    <line x1="640" y1="316" x2="640" y2="112" stroke="#10B981"/>
+  </g>
+
+  <!-- Center ArogyaDisha Connected Hub -->
+  <g filter="url(#hubShadow)" transform="translate(506, 182)">
+    <rect width="268" height="268" rx="54" fill="#FFFFFF" fill-opacity="0.94" stroke="#FFFFFF" stroke-width="4"/>
+    <rect x="14" y="14" width="240" height="240" rx="44" fill="url(#ecoBg)" stroke="#E2E8F0" stroke-width="1.5"/>
+    <!-- Brand-Inspired Chevron & Cross Mark -->
+    <g transform="translate(62, 50)">
+      <path d="M18 14 L116 74 L18 134" stroke="#119428" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      <path d="M116 74 L18 134" stroke="#0056B3" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      <!-- Red Plus -->
+      <rect x="28" y="48" width="18" height="52" rx="7" fill="#BE0909"/>
+      <rect x="11" y="65" width="52" height="18" rx="7" fill="#BE0909"/>
+      <!-- Pixel Trio -->
+      <rect x="92" y="12" width="15" height="15" rx="4" fill="#BE0909"/>
+      <rect x="112" y="12" width="15" height="15" rx="4" fill="#119428"/>
+      <rect x="112" y="32" width="15" height="15" rx="4" fill="#0056B3"/>
+    </g>
+    <text x="134" y="220" text-anchor="middle" font-family="Inter, Segoe UI, sans-serif" font-size="14" font-weight="800" fill="#0F172A">ONE HEALTHCARE HUB</text>
+  </g>
+
+  <!-- Top Center Pill: Verified Doctors -->
+  <g filter="url(#nodeShadow)" transform="translate(495, 52)">
+    <rect width="290" height="72" rx="22" fill="#FFFFFF" fill-opacity="0.92" stroke="#BAE6FD" stroke-width="2"/>
+    <circle cx="38" cy="36" r="20" fill="#E0F2FE"/>
+    <path d="M31 36 H45 M38 29 V43" stroke="#0284C7" stroke-width="3" stroke-linecap="round"/>
+    <text x="72" y="32" font-family="Inter, Segoe UI, sans-serif" font-size="14" font-weight="800" fill="#0F172A">Verified Specialists</text>
+    <text x="72" y="50" font-family="Inter, Segoe UI, sans-serif" font-size="11.5" font-weight="600" fill="#0369A1">12+ Medical Specialities</text>
+  </g>
+
+  <!-- Top Left Card: Hospitals & Clinics (Light Sky) -->
+  <g filter="url(#nodeShadow)" transform="translate(88, 108)">
+    <rect width="318" height="142" rx="26" fill="#FFFFFF" fill-opacity="0.92" stroke="#FFFFFF" stroke-width="2.5"/>
+    <rect width="318" height="6" rx="3" fill="#0284C7"/>
+    <rect x="22" y="28" width="52" height="52" rx="16" fill="#E0F2FE" stroke="#BAE6FD"/>
+    <path d="M36 66 V42 L48 35 L60 42 V66 M44 66 V56 H52 V66" stroke="#0284C7" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="90" y="48" font-family="Inter, Segoe UI, sans-serif" font-size="16" font-weight="800" fill="#0F172A">Hospitals &amp; Clinics</text>
+    <text x="90" y="68" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="600" fill="#64748B">Multi-speciality care centres</text>
+    <rect x="22" y="96" width="126" height="26" rx="13" fill="#E0F2FE"/>
+    <text x="42" y="113" font-family="Inter, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0369A1">Nearby Facilities</text>
+    <rect x="158" y="96" width="136" height="26" rx="13" fill="#ECFDF5"/>
+    <text x="176" y="113" font-family="Inter, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#047857">OPD &amp; Appointments</text>
+  </g>
+
+  <!-- Top Right Card: Diagnostics & Labs (Light Green) -->
+  <g filter="url(#nodeShadow)" transform="translate(874, 108)">
+    <rect width="318" height="142" rx="26" fill="#FFFFFF" fill-opacity="0.92" stroke="#FFFFFF" stroke-width="2.5"/>
+    <rect width="318" height="6" rx="3" fill="#10B981"/>
+    <rect x="22" y="28" width="52" height="52" rx="16" fill="#ECFDF5" stroke="#A7F3D0"/>
+    <path d="M42 36 H54 M45 36 V48 L36 62 C35 64 36 66 39 66 H57 C60 66 61 64 60 62 L51 48 V36" stroke="#059669" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="90" y="48" font-family="Inter, Segoe UI, sans-serif" font-size="16" font-weight="800" fill="#0F172A">Diagnostics &amp; Labs</text>
+    <text x="90" y="68" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="600" fill="#64748B">Pathology, imaging &amp; reports</text>
+    <rect x="22" y="96" width="132" height="26" rx="13" fill="#ECFDF5"/>
+    <text x="38" y="113" font-family="Inter, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#047857">Home Sample Pickup</text>
+    <rect x="164" y="96" width="130" height="26" rx="13" fill="#E0F2FE"/>
+    <text x="186" y="113" font-family="Inter, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0369A1">Digital Reports</text>
+  </g>
+
+  <!-- Bottom Left Card: Emergency & Ambulance (Light Red) -->
+  <g filter="url(#nodeShadow)" transform="translate(72, 378)">
+    <rect width="332" height="148" rx="26" fill="#FFFFFF" fill-opacity="0.92" stroke="#FFFFFF" stroke-width="2.5"/>
+    <rect width="332" height="6" rx="3" fill="#E11D48"/>
+    <rect x="22" y="28" width="52" height="52" rx="16" fill="#FFF1F2" stroke="#FECDD3"/>
+    <rect x="44" y="40" width="8" height="28" rx="3" fill="#E11D48"/>
+    <rect x="34" y="50" width="28" height="8" rx="3" fill="#E11D48"/>
+    <text x="90" y="48" font-family="Inter, Segoe UI, sans-serif" font-size="16" font-weight="800" fill="#0F172A">Emergency &amp; Ambulance</text>
+    <text x="90" y="68" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="600" fill="#64748B">Rapid assistance &amp; blood network</text>
+    <rect x="22" y="98" width="136" height="28" rx="14" fill="#FFF1F2"/>
+    <text x="38" y="116" font-family="Inter, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#BE123C">24×7 Care Support</text>
+    <rect x="168" y="98" width="140" height="28" rx="14" fill="#E0F2FE"/>
+    <text x="184" y="116" font-family="Inter, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0369A1">Blood Bank Network</text>
+  </g>
+
+  <!-- Bottom Right Card: Pharmacy & Health Locker (Tri-Color) -->
+  <g filter="url(#nodeShadow)" transform="translate(876, 378)">
+    <rect width="332" height="148" rx="26" fill="#FFFFFF" fill-opacity="0.92" stroke="#FFFFFF" stroke-width="2.5"/>
+    <rect width="332" height="6" rx="3" fill="url(#ecoTri)"/>
+    <rect x="22" y="28" width="52" height="52" rx="16" fill="#E0F2FE" stroke="#BAE6FD"/>
+    <path d="M36 44 H60 V64 H36 Z M42 44 V40 C42 37 44 35 48 35 C52 35 54 37 54 40 V44" stroke="#0284C7" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="90" y="48" font-family="Inter, Segoe UI, sans-serif" font-size="16" font-weight="800" fill="#0F172A">Pharmacy &amp; Health Locker</text>
+    <text x="90" y="68" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="600" fill="#64748B">Medicines, records &amp; family vault</text>
+    <rect x="22" y="98" width="136" height="28" rx="14" fill="#ECFDF5"/>
+    <text x="38" y="116" font-family="Inter, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#047857">Digital Rx Records</text>
+    <rect x="168" y="98" width="140" height="28" rx="14" fill="#FFF1F2"/>
+    <text x="184" y="116" font-family="Inter, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#BE123C">Family Profiles</text>
+  </g>
+</svg>

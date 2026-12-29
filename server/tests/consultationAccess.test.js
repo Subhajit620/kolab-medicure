@@ -217,3 +217,10 @@ test.each([
     expect(res.body).not.toHaveProperty('iceServers');
   }
 });
+
+test('denies video join until account has accepted teleconsultation policy', async () => {
+  const unacceptedPatient = { ...patient, acceptedPolicyAt: null };
+  const unacceptedDoctor = { ...doctor, acceptedPolicyAt: null };
+  await request(app).get(`${base}/join`).set('Cookie', session(unacceptedPatient)).expect(403);
+  await request(app).get('/api/doctor/appointments/appointment/join').set('Cookie', session(unacceptedDoctor)).expect(403);
+});

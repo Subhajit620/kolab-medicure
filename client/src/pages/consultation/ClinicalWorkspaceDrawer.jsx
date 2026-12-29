@@ -248,7 +248,7 @@ export default function ClinicalWorkspaceDrawer({
 
       const combinedNotes = sections.join('\n\n');
 
-      await api.post(`/doctor/appointments/${appointment.id}/prescription`, {
+      const rxRes = await api.post(`/doctor/appointments/${appointment.id}/prescription`, {
         medicines: validMeds.map((m) => ({
           name: `${m.form ? `${m.form} ` : ''}${m.name.trim()}`,
           dosage: m.dosage,
@@ -261,7 +261,7 @@ export default function ClinicalWorkspaceDrawer({
       });
 
       setRxSuccessMsg('✓ Verified Medical Prescription generated & synced with patient in real-time!');
-      onPrescriptionIssued?.();
+      onPrescriptionIssued?.(rxRes.data?.prescription);
     } catch (err) {
       setRxError(apiErrorMessage(err));
     } finally {
@@ -297,7 +297,7 @@ export default function ClinicalWorkspaceDrawer({
           animate={{ opacity: 1, x: 0 }}
           exit={{ opacity: 0, x: 440 }}
           transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-          className="fixed sm:absolute inset-x-1.5 top-14 bottom-[72px] sm:top-2 sm:bottom-2 sm:left-auto sm:right-2 w-auto sm:w-[min(440px,calc(100%-1rem))] lg:w-[min(540px,calc(100%-1rem))] bg-[#0E1726]/98 backdrop-blur-2xl border border-white/20 rounded-2xl sm:rounded-[28px] shadow-2xl flex flex-col z-40 overflow-hidden select-text text-white font-sans"
+          className="fixed sm:absolute inset-x-1.5 top-14 bottom-[72px] sm:top-2 sm:bottom-2 sm:left-auto sm:right-2 w-auto sm:w-[min(440px,calc(100%-1rem))] lg:w-[min(540px,calc(100%-1rem))] bg-[#0E1726]/[0.98] backdrop-blur-2xl border border-white/20 rounded-2xl sm:rounded-[28px] shadow-2xl flex flex-col z-40 overflow-hidden select-text text-white font-sans"
         >
           {/* ================================================================= */}
           {/* 1. DOCTOR WORKSPACE: STANDARD DIGITAL PRESCRIPTION GENERATOR     */}
@@ -1016,18 +1016,26 @@ export default function ClinicalWorkspaceDrawer({
           >
             {/* Header */}
             <div className="flex items-center justify-between border-b-2 border-slate-900/10 pb-4">
-              <div>
-                <h2 className="text-xl font-extrabold text-slate-900 flex items-center gap-2">
-                  <span className="text-emerald-600">MEDICORE</span> SOLUTIONS
-                </h2>
-                <p className="text-xs text-slate-500 font-semibold">
-                  Consultation Rx Slip &middot; ID: {appointment?.id?.slice(0, 8).toUpperCase() || 'TX-901'}
-                </p>
+              <div className="flex items-center gap-2.5">
+                <img
+                  src="/arogyadisha-mark.png"
+                  alt="ArogyaDisha"
+                  className="h-8 w-8 object-contain shrink-0"
+                />
+                <div>
+                  <h2 className="text-xl font-extrabold flex items-center">
+                    <span className="text-[#0056B3]">Arogya</span>
+                    <span className="text-[#BE0909]">Disha</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 font-semibold">
+                    Consultation Rx Slip &middot; ID: {appointment?.id?.slice(0, 8).toUpperCase() || 'TX-901'}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowPreviewModal(false)}
-                className="print:hidden w-9 h-9 rounded-xl bg-slate-100 hover:bg-red-500 hover:text-white text-slate-800 flex items-center justify-center font-black text-base cursor-pointer border border-slate-300 shadow-xs transition-all shrink-0"
+                className="print:hidden w-9 h-9 rounded-xl bg-slate-100 hover:bg-red-500 hover:text-white text-slate-800 flex items-center justify-center font-black text-base cursor-pointer border border-slate-300 shadow-sm transition-all shrink-0"
                 title="Close (Esc)"
               >
                 ✕

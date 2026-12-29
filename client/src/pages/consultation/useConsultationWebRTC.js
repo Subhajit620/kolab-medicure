@@ -4,6 +4,7 @@ import { createAudioMeter, playMessagePing } from './audioUtils';
 
 const CONNECTION_TIMEOUT_MS = 30_000;
 const DISCONNECT_ICE_RESTART_MS = 4_000;
+const CALLEE_DISCONNECT_ICE_RESTART_MS = 5_500;
 
 export function useConsultationWebRTC({
   appointmentId, role, iceServers, onConsultationEnded, onConsultationClosed, onPrescriptionIssued, onJoinError, onRoomJoined,
@@ -41,6 +42,8 @@ export function useConsultationWebRTC({
   const timeoutRef = useRef(null);
   const disconnectRestartRef = useRef(null);
   const pendingPeerStateRef = useRef({});
+  const roleRef = useRef(role);
+  roleRef.current = role;
   const callbacksRef = useRef({});
   callbacksRef.current = {
     onConsultationEnded,
@@ -139,7 +142,7 @@ export function useConsultationWebRTC({
     };
 
     function attachPeer(peer, caller) {
-      if (peer.role === role || pcRef.current) return;
+      if (peer.role === roleRef.current || pcRef.current) return;
       const pc = new RTCPeerConnection({ iceServers });
       pcRef.current = pc;
       targetSocketIdRef.current = peer.socketId;
@@ -203,7 +206,7 @@ export function useConsultationWebRTC({
       };
       let restarted = false;
       const triggerIceRestart = () => {
-        if (!active() || !caller || restarted || pc.signalingState !== 'stable') return;
+        if (!active() || restarted || pc.signalingState !== 'stable') return;
         restarted = true;
         clearDisconnectRestart();
         setConnectionStatus('connecting');
@@ -220,15 +223,16 @@ export function useConsultationWebRTC({
         } else {
           waitForConnection();
         }
-        if (state === 'disconnected' && caller && !restarted && disconnectRestartRef.current === null) {
+        if (state === 'disconnected' && !restarted && disconnectRestartRef.current === null) {
+          const restartDelay = caller ? DISCONNECT_ICE_RESTART_MS : CALLEE_DISCONNECT_ICE_RESTART_MS;
           disconnectRestartRef.current = setTimeout(() => {
             disconnectRestartRef.current = null;
             if (active() && pc.connectionState === 'disconnected') {
               triggerIceRestart();
             }
-          }, DISCONNECT_ICE_RESTART_MS);
+          }, restartDelay);
         }
-        if (state === 'failed' && caller && !restarted && pc.signalingState === 'stable') {
+        if (state === 'failed' && !restarted && pc.signalingState === 'stable') {
           triggerIceRestart();
           return;
         }
@@ -246,6 +250,16 @@ export function useConsultationWebRTC({
       signaling = signaling.then(async () => {
         if (pc !== pcRef.current) return;
         if (signal.sdp) {
+          // Perfect Negotiation glare handling: if both roles trigger an offer/ICE restart
+          // simultaneously, PATIENT acts as polite peer (rolls back local offer) while DOCTOR
+          // acts as impolite peer (ignores the colliding remote offer).
+          const isOfferCollision = signal.sdp.type === 'offer' && pc.signalingState !== 'stable';
+          if (isOfferCollision) {
+            const isPolite = roleRef.current !== 'DOCTOR';
+            if (!isPolite) return;
+            await pc.setLocalDescription({ type: 'rollback' });
+            if (pc !== pcRef.current) return;
+          }
           await pc.setRemoteDescription(signal.sdp);
           if (pc !== pcRef.current) return;
           for (const candidate of pendingCandidatesRef.current.splice(0)) {
@@ -318,7 +332,7 @@ export function useConsultationWebRTC({
     socket.on('consultation:room_peers', ({ peers }) => {
       clearConnectionTimeout();
       callbacksRef.current.onRoomJoined?.();
-      const peer = peers.find((participant) => participant.role !== role);
+      const peer = peers.find((participant) => participant.role !== roleRef.current);
       if (peer) attachPeer(peer, true);
     });
     socket.on('consultation:peer_joined', (peer) => attachPeer(peer, false));
@@ -338,7 +352,7 @@ export function useConsultationWebRTC({
     });
     socket.on('consultation:message', ({ message }) => {
       if (!message) return;
-      if (message.senderRole !== role) playMessagePing();
+      if (message.senderRole !== roleRef.current) playMessagePing();
       sendInCallMessage(message);
     });
     socket.on('consultation:prescription', ({ prescription }) => callbacksRef.current.onPrescriptionIssued?.(prescription));

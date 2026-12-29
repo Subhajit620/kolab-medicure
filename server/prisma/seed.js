@@ -41,10 +41,26 @@ async function seedDoctorDashboardDemo() {
     create: { name: 'Orthopaedics & Spine Surgery', keywords: ['spine', 'back pain', 'slipped disc', 'joint pain', 'fracture'] },
   });
 
+  const bcrypt = require('bcryptjs');
+  const existingVarun = await prisma.account.findUnique({ where: { mobile: '+919000000007' } });
+  const defaultHash = await bcrypt.hash('Doctor@123', 10);
   const account = await prisma.account.upsert({
     where: { mobile: '+919000000007' },
-    update: { role: 'DOCTOR' },
-    create: { mobile: '+919000000007', role: 'DOCTOR', verified: true, acceptedPolicyAt: new Date() },
+    update: {
+      role: 'DOCTOR',
+      loginId: existingVarun?.loginId || 'DOC007',
+      passwordHash: existingVarun?.passwordHash || defaultHash,
+      verified: true,
+      acceptedPolicyAt: existingVarun?.acceptedPolicyAt || new Date(),
+    },
+    create: {
+      mobile: '+919000000007',
+      loginId: 'DOC007',
+      passwordHash: defaultHash,
+      role: 'DOCTOR',
+      verified: true,
+      acceptedPolicyAt: new Date(),
+    },
   });
 
   const doctor = await prisma.doctor.upsert({
@@ -239,7 +255,11 @@ async function seedDoctorDashboardDemo() {
     const start = daysFromNow(plan.daysOut, plan.hour);
     const end = daysFromNow(plan.daysOut, plan.hour, 30);
     // eslint-disable-next-line no-await-in-loop
-    const slot = await prisma.slot.create({ data: { doctorId: doctor.id, start, end, mode: plan.mode, status: 'BOOKED' } });
+    const existingSlot = await prisma.slot.findFirst({ where: { doctorId: doctor.id, start, mode: plan.mode } });
+    // eslint-disable-next-line no-await-in-loop
+    const slot = existingSlot
+      ? await prisma.slot.update({ where: { id: existingSlot.id }, data: { status: 'BOOKED' } })
+      : await prisma.slot.create({ data: { doctorId: doctor.id, start, end, mode: plan.mode, status: 'BOOKED' } });
     const fee = plan.mode === 'VIDEO' ? 600 : 0;
     // eslint-disable-next-line no-await-in-loop
     const appointment = await prisma.appointment.create({
@@ -266,15 +286,29 @@ async function main() {
   console.log('Seeding Medicure Teleconsult...');
 
   // ---- Admin account ----
-  // Fixed to the project owner's real WhatsApp number, in the app's
-  // canonical "+91XXXXXXXXXX" form (see server/src/utils/mobile.js) -
-  // auth.js normalizes every login attempt to this same form before
-  // lookup, so "8101421053" and "+918101421053" both reach this account.
+  // Fixed platform admin credentials: UID 8101421053 / password Saha@123 (overridable via env).
+  const bcrypt = require('bcryptjs');
   const adminMobile = env.reservedAdminMobile || '+918101421053';
+  const adminLoginId = env.adminLoginId || '8101421053';
+  const adminPasswordHash = await bcrypt.hash(env.adminPassword || 'Saha@123', 10);
+  const existingAdmin = await prisma.account.findUnique({ where: { mobile: adminMobile } });
   await prisma.account.upsert({
     where: { mobile: adminMobile },
-    update: { role: 'ADMIN' },
-    create: { mobile: adminMobile, role: 'ADMIN', verified: true, acceptedPolicyAt: new Date() },
+    update: {
+      role: 'ADMIN',
+      loginId: existingAdmin?.loginId || adminLoginId,
+      passwordHash: existingAdmin?.passwordHash || adminPasswordHash,
+      verified: true,
+      acceptedPolicyAt: existingAdmin?.acceptedPolicyAt || new Date(),
+    },
+    create: {
+      mobile: adminMobile,
+      loginId: adminLoginId,
+      passwordHash: adminPasswordHash,
+      role: 'ADMIN',
+      verified: true,
+      acceptedPolicyAt: new Date(),
+    },
   });
 
   // ---- Specialities ----
@@ -298,21 +332,36 @@ async function main() {
   }
 
   // ---- Doctors ----
+  const defaultDoctorPasswordHash = await bcrypt.hash('Doctor@123', 10);
   const doctorDefs = [
-    { mobile: '+919000000001', name: 'Dr. Asha Rao', speciality: 'General Physician', fee: 499, rating: 4.7, languages: ['English', 'Hindi'], experienceYrs: 12, registrationNo: 'GP-10234' },
-    { mobile: '+919000000002', name: 'Dr. Karan Mehta', speciality: 'Dermatology', fee: 699, rating: 4.6, languages: ['English', 'Hindi', 'Gujarati'], experienceYrs: 9, registrationNo: 'DER-88213' },
-    { mobile: '+919000000003', name: 'Dr. Neha Iyer', speciality: 'Pediatrics', fee: 599, rating: 4.9, languages: ['English', 'Tamil'], experienceYrs: 15, registrationNo: 'PED-55521' },
-    { mobile: '+919000000004', name: 'Dr. Rohit Sharma', speciality: 'Cardiology', fee: 999, rating: 4.8, languages: ['English', 'Hindi'], experienceYrs: 18, registrationNo: 'CAR-77410' },
-    { mobile: '+919000000005', name: 'Dr. Priya Nair', speciality: 'Gynecology', fee: 799, rating: 4.7, languages: ['English', 'Malayalam'], experienceYrs: 11, registrationNo: 'GYN-33219' },
-    { mobile: '+919000000006', name: 'Dr. Sameer Khan', speciality: 'Orthopedics', fee: 749, rating: 4.5, languages: ['English', 'Urdu', 'Hindi'], experienceYrs: 14, registrationNo: 'ORT-99087' },
+    { loginId: 'DOC001', mobile: '+919000000001', name: 'Dr. Asha Rao', speciality: 'General Physician', fee: 499, rating: 4.7, languages: ['English', 'Hindi'], experienceYrs: 12, registrationNo: 'GP-10234' },
+    { loginId: 'DOC002', mobile: '+919000000002', name: 'Dr. Karan Mehta', speciality: 'Dermatology', fee: 699, rating: 4.6, languages: ['English', 'Hindi', 'Gujarati'], experienceYrs: 9, registrationNo: 'DER-88213' },
+    { loginId: 'DOC003', mobile: '+919000000003', name: 'Dr. Neha Iyer', speciality: 'Pediatrics', fee: 599, rating: 4.9, languages: ['English', 'Tamil'], experienceYrs: 15, registrationNo: 'PED-55521' },
+    { loginId: 'DOC004', mobile: '+919000000004', name: 'Dr. Rohit Sharma', speciality: 'Cardiology', fee: 999, rating: 4.8, languages: ['English', 'Hindi'], experienceYrs: 18, registrationNo: 'CAR-77410' },
+    { loginId: 'DOC005', mobile: '+919000000005', name: 'Dr. Priya Nair', speciality: 'Gynecology', fee: 799, rating: 4.7, languages: ['English', 'Malayalam'], experienceYrs: 11, registrationNo: 'GYN-33219' },
+    { loginId: 'DOC006', mobile: '+919000000006', name: 'Dr. Sameer Khan', speciality: 'Orthopedics', fee: 749, rating: 4.5, languages: ['English', 'Urdu', 'Hindi'], experienceYrs: 14, registrationNo: 'ORT-99087' },
   ];
 
   const doctors = [];
   for (const def of doctorDefs) {
+    const existingAcc = await prisma.account.findUnique({ where: { mobile: def.mobile } });
     const account = await prisma.account.upsert({
       where: { mobile: def.mobile },
-      update: { role: 'DOCTOR' },
-      create: { mobile: def.mobile, role: 'DOCTOR', verified: true, acceptedPolicyAt: new Date() },
+      update: {
+        role: 'DOCTOR',
+        loginId: existingAcc?.loginId || def.loginId,
+        passwordHash: existingAcc?.passwordHash || defaultDoctorPasswordHash,
+        verified: true,
+        acceptedPolicyAt: existingAcc?.acceptedPolicyAt || new Date(),
+      },
+      create: {
+        mobile: def.mobile,
+        loginId: def.loginId,
+        passwordHash: defaultDoctorPasswordHash,
+        role: 'DOCTOR',
+        verified: true,
+        acceptedPolicyAt: new Date(),
+      },
     });
     const doctor = await prisma.doctor.upsert({
       where: { accountId: account.id },

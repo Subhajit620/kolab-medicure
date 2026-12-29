@@ -1,4 +1,5 @@
 const express = require('express');
+const bcrypt = require('bcryptjs');
 const rateLimit = require('express-rate-limit');
 const prisma = require('../db/prisma');
 const env = require('../config/env');
@@ -12,21 +13,253 @@ const { normalizeMobile, isValidMobile } = require('../utils/mobile');
 
 const router = express.Router();
 
-// Rate-limit OTP endpoints per-IP to blunt brute force / spam (requirement:
-// "rate-limits requests").
+// Rate-limit auth endpoints per-IP to blunt brute force / spam.
 const otpRequestLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false });
 const otpVerifyLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false });
+const passwordAuthLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 40, standardHeaders: true, legacyHeaders: false });
 
 function serializeAccount(account) {
   return {
     id: account.id,
     mobile: account.mobile,
+    loginId: account.loginId || null,
     role: account.role,
     verified: account.verified,
     acceptedPolicy: !!account.acceptedPolicyAt,
     activePatientId: account.activePatientId,
   };
 }
+
+/**
+ * Patient Registration (mobile + password + basic profile).
+ * Doctors and Admins cannot self-register (Admin creates Doctor credentials).
+ */
+router.post('/register', passwordAuthLimiter, async (req, res, next) => {
+  try {
+    const { name, mobile: rawMobile, password, gender, age, city, acceptPolicy } = req.body || {};
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    if (!cleanName || cleanName.length < 2) {
+      throw new ApiError(400, 'Please enter your full name (at least 2 characters).', 'INVALID_NAME');
+    }
+    if (!rawMobile || !isValidMobile(rawMobile)) {
+      throw new ApiError(400, 'Please enter a valid 10-digit mobile number.', 'INVALID_MOBILE');
+    }
+    if (typeof password !== 'string' || password.length < 6) {
+      throw new ApiError(400, 'Password must be at least 6 characters long.', 'WEAK_PASSWORD');
+    }
+
+    const mobile = normalizeMobile(rawMobile);
+    if (env.reservedAdminMobile && mobile === env.reservedAdminMobile) {
+      throw new ApiError(403, 'This mobile number is reserved for the platform administrator.', 'RESERVED_ADMIN_MOBILE');
+    }
+
+    const existing = await prisma.account.findUnique({ where: { mobile } });
+    if (existing) {
+      if (existing.role !== 'PATIENT') {
+        throw new ApiError(409, 'This mobile number belongs to a staff account. Please sign in instead.', 'ACCOUNT_EXISTS');
+      }
+      if (existing.passwordHash) {
+        throw new ApiError(409, 'An account with this mobile number already exists. Please sign in.', 'ACCOUNT_EXISTS');
+      }
+    }
+
+    const passwordHash = await bcrypt.hash(password, 10);
+    const validGender = ['MALE', 'FEMALE', 'OTHER'].includes(String(gender || '').toUpperCase())
+      ? String(gender).toUpperCase()
+      : 'OTHER';
+    const parsedAge = age !== undefined && age !== '' && Number.isFinite(Number(age))
+      ? Math.max(0, Math.min(120, Math.floor(Number(age))))
+      : 28;
+    const dob = new Date();
+    dob.setFullYear(dob.getFullYear() - parsedAge);
+    const acceptedPolicyAt = acceptPolicy ? new Date() : null;
+
+    const account = await prisma.$transaction(async (tx) => {
+      let acc;
+      if (existing) {
+        acc = await tx.account.update({
+          where: { id: existing.id },
+          data: {
+            passwordHash,
+            verified: true,
+            ...(acceptedPolicyAt && !existing.acceptedPolicyAt ? { acceptedPolicyAt } : {}),
+          },
+        });
+      } else {
+        acc = await tx.account.create({
+          data: {
+            mobile,
+            passwordHash,
+            role: 'PATIENT',
+            verified: true,
+            acceptedPolicyAt,
+          },
+        });
+      }
+
+      const existingPatients = await tx.patient.findMany({ where: { accountId: acc.id } });
+      if (existingPatients.length === 0) {
+        const profile = await tx.patient.create({
+          data: {
+            accountId: acc.id,
+            name: cleanName,
+            mobile,
+            dob,
+            gender: validGender,
+            city: typeof city === 'string' && city.trim() ? city.trim() : null,
+          },
+        });
+        acc = await tx.account.update({
+          where: { id: acc.id },
+          data: { activePatientId: profile.id },
+        });
+      }
+      return acc;
+    });
+
+    const token = setSessionCookie(res, account);
+    await audit(account.id, 'PATIENT_REGISTERED', { mobile: account.mobile });
+    res.status(201).json({
+      token,
+      account: serializeAccount(account),
+      needsPolicyAcceptance: !account.acceptedPolicyAt,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Unified Password Login for Patient, Doctor, and Admin.
+ * - Patient: Mobile number + password
+ * - Doctor: Admin-assigned Doctor Login ID (or registered mobile) + password
+ * - Admin: UID (8101421053) + password (Saha@123 by default / ADMIN_PASSWORD env)
+ */
+router.post('/login', passwordAuthLimiter, async (req, res, next) => {
+  try {
+    const rawIdentifier = String(req.body?.identifier ?? req.body?.mobile ?? req.body?.uid ?? '').trim();
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const requestedRole = req.body?.role ? String(req.body.role).toUpperCase() : null;
+
+    if (!rawIdentifier || !password) {
+      throw new ApiError(400, 'User ID / mobile number and password are required.', 'MISSING_CREDENTIALS');
+    }
+
+    const normalizedMobile = isValidMobile(rawIdentifier) ? normalizeMobile(rawIdentifier) : null;
+    const isAdminIdentifier =
+      rawIdentifier.toLowerCase() === String(env.adminLoginId || '8101421053').toLowerCase() ||
+      (normalizedMobile && env.reservedAdminMobile && normalizedMobile === env.reservedAdminMobile);
+
+    // Ensure the fixed Admin account exists with its configured credentials even on fresh/migrated DBs.
+    if (isAdminIdentifier) {
+      const adminMobile = env.reservedAdminMobile || '+918101421053';
+      let adminAccount = await prisma.account.findUnique({ where: { mobile: adminMobile } });
+      if (!adminAccount) {
+        if (password !== env.adminPassword) {
+          throw new ApiError(401, 'Invalid Admin UID or password.', 'INVALID_CREDENTIALS');
+        }
+        const hash = await bcrypt.hash(env.adminPassword, 10);
+        adminAccount = await prisma.account.create({
+          data: {
+            mobile: adminMobile,
+            loginId: env.adminLoginId || '8101421053',
+            passwordHash: hash,
+            role: 'ADMIN',
+            verified: true,
+            acceptedPolicyAt: new Date(),
+          },
+        });
+      } else if (!adminAccount.passwordHash) {
+        if (password !== env.adminPassword) {
+          throw new ApiError(401, 'Invalid Admin UID or password.', 'INVALID_CREDENTIALS');
+        }
+        const hash = await bcrypt.hash(env.adminPassword, 10);
+        adminAccount = await prisma.account.update({
+          where: { id: adminAccount.id },
+          data: {
+            role: 'ADMIN',
+            loginId: adminAccount.loginId || env.adminLoginId || '8101421053',
+            passwordHash: hash,
+            verified: true,
+            acceptedPolicyAt: adminAccount.acceptedPolicyAt || new Date(),
+          },
+        });
+      }
+    }
+
+    // Lookup by custom loginId (case-insensitive) OR normalized mobile number
+    let account = await prisma.account.findFirst({
+      where: {
+        OR: [
+          { loginId: { equals: rawIdentifier, mode: 'insensitive' } },
+          ...(normalizedMobile ? [{ mobile: normalizedMobile }] : []),
+        ],
+      },
+    });
+
+    if (!account) {
+      throw new ApiError(401, 'Invalid User ID / mobile number or password.', 'INVALID_CREDENTIALS');
+    }
+
+    if (requestedRole && ['PATIENT', 'DOCTOR', 'ADMIN'].includes(requestedRole) && account.role !== requestedRole) {
+      const roleLabel = account.role.charAt(0) + account.role.slice(1).toLowerCase();
+      throw new ApiError(
+        403,
+        `This account is registered as ${roleLabel}. Please switch to the ${roleLabel} login tab.`,
+        'ROLE_MISMATCH'
+      );
+    }
+
+    if (!account.passwordHash) {
+      if (account.role === 'DOCTOR') {
+        throw new ApiError(
+          401,
+          'Password has not been set for this doctor yet. Please ask your Administrator to set your login password.',
+          'PASSWORD_NOT_SET'
+        );
+      }
+      throw new ApiError(
+        401,
+        'No password is set for this account yet. Please register with this mobile number to set a password.',
+        'PASSWORD_NOT_SET'
+      );
+    }
+
+    const passwordMatches = await bcrypt.compare(password, account.passwordHash);
+    if (!passwordMatches) {
+      throw new ApiError(401, 'Invalid User ID / mobile number or password.', 'INVALID_CREDENTIALS');
+    }
+
+    if (account.role === 'DOCTOR') {
+      const doctor = await prisma.doctor.findUnique({ where: { accountId: account.id } });
+      if (!doctor || !doctor.active) {
+        throw new ApiError(
+          403,
+          'Your doctor account is inactive. Please contact the clinic administrator.',
+          'DOCTOR_INACTIVE'
+        );
+      }
+    }
+
+    if (!account.verified) {
+      account = await prisma.account.update({
+        where: { id: account.id },
+        data: { verified: true },
+      });
+    }
+
+    const token = setSessionCookie(res, account);
+    await audit(account.id, 'LOGIN_SUCCESS', { mobile: account.mobile, role: account.role, method: 'password' });
+
+    res.json({
+      token,
+      account: serializeAccount(account),
+      needsPolicyAcceptance: !account.acceptedPolicyAt,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
 
 /**
  * Step 1: request an OTP. Works identically for patient, doctor and admin
@@ -92,10 +325,11 @@ router.post('/otp/request', otpRequestLimiter, async (req, res, next) => {
         where: { id: account.id },
         data: { verified: true },
       });
-      setSessionCookie(res, verifiedAccount);
+      const token = setSessionCookie(res, verifiedAccount);
       await audit(verifiedAccount.id, 'LOGIN_SUCCESS', { mobile: verifiedAccount.mobile, role: verifiedAccount.role, otpBypassed: true });
       return res.json({
         bypassed: true,
+        token,
         account: serializeAccount(verifiedAccount),
         needsPolicyAcceptance: !verifiedAccount.acceptedPolicyAt,
       });
@@ -278,10 +512,10 @@ router.post('/otp/verify', otpVerifyLimiter, async (req, res, next) => {
       data: { verified: true },
     });
 
-    setSessionCookie(res, account);
+    const token = setSessionCookie(res, account);
     await audit(account.id, 'LOGIN_SUCCESS', { mobile: account.mobile, role: account.role });
 
-    res.json({ account: serializeAccount(account), needsPolicyAcceptance: !account.acceptedPolicyAt });
+    res.json({ token, account: serializeAccount(account), needsPolicyAcceptance: !account.acceptedPolicyAt });
   } catch (err) {
     next(err);
   }
@@ -353,7 +587,11 @@ router.get('/me', optionalAuth, async (req, res, next) => {
     }
 
     const serializedPatients = patients.map((p) => ({ ...p, age: computeAge(p.dob) }));
-    res.json({ account: serializeAccount(req.account), patients: serializedPatients });
+    res.json({
+      token: req.sessionToken || undefined,
+      account: serializeAccount(req.account),
+      patients: serializedPatients,
+    });
   } catch (err) {
     next(err);
   }

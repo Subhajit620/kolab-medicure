@@ -1,27 +1,173 @@
-import { useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import api, { apiErrorMessage } from '../api/client';
+import { useEffect, useState } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import api, { apiErrorMessage, setStoredAuthToken } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { AnimatePresence, motion } from '../components/motion';
 import TuskMedWordmark from '../components/TuskMedWordmark';
 import './Login.css';
 
+const ROLE_CONFIG = {
+  PATIENT: {
+    key: 'PATIENT',
+    param: 'patient',
+    label: 'Patient',
+    badge: 'Patient & Family Portal',
+    image: '/hero-slides/slide-family.jpg',
+    imageAlt: 'Indian family consulting a verified doctor online from home',
+    icon: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z',
+    title: 'Care for you and your family, all in one account.',
+    subtitle:
+      'Register once with your mobile number and password to book verified specialists, join HD video consultations, and manage family profiles.',
+    steps: [
+      {
+        step: '01',
+        title: 'Create Account or Sign In',
+        desc: 'Register in seconds with your mobile number and password—no OTP delays.',
+      },
+      {
+        step: '02',
+        title: 'Choose Specialist & Slot',
+        desc: 'Browse verified MD/MS doctors, check live slots, or post a symptom query.',
+      },
+      {
+        step: '03',
+        title: 'Consult & Download Rx',
+        desc: 'Join encrypted HD video consultations and print signed digital prescriptions.',
+      },
+    ],
+  },
+  DOCTOR: {
+    key: 'DOCTOR',
+    param: 'doctor',
+    label: 'Doctor',
+    badge: 'Doctor Clinical Workspace',
+    image: '/hero-slides/slide-doctor.jpg',
+    imageAlt: 'Indian specialist doctor consulting warmly with a patient',
+    icon: 'M4 4v5a4 4 0 0 0 8 0V4M8 13v3a4 4 0 0 0 8 0v-2m0 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0Z',
+    title: 'Focused clinical workflow for verified specialists.',
+    subtitle:
+      'Sign in using the Doctor Login ID (or registered mobile number) and password issued by your platform administrator.',
+    steps: [
+      {
+        step: '01',
+        title: 'Admin-Issued Credentials',
+        desc: 'Use your assigned Doctor ID (e.g. DOC001) and password from your administrator.',
+      },
+      {
+        step: '02',
+        title: 'Manage Schedule & Consults',
+        desc: 'Review upcoming appointments, patient reports, and run live HD video sessions.',
+      },
+      {
+        step: '03',
+        title: 'Issue Digital Prescriptions',
+        desc: 'Generate structured clinical notes and signed A4 prescriptions in seconds.',
+      },
+    ],
+  },
+  ADMIN: {
+    key: 'ADMIN',
+    param: 'admin',
+    label: 'Admin',
+    badge: 'Platform Operations Console',
+    image: '/hero-slides/slide-admin.jpg',
+    imageAlt: 'Indian healthcare administrator managing operations analytics in a sunlit modern office',
+    icon: 'M12 2 3 7v6c0 5 4 8.5 9 9 5-.5 9-4 9-9V7l-9-5Z',
+    title: 'Central control for clinics, doctors, and bookings.',
+    subtitle:
+      'Authorized administrator access for onboarding doctors, issuing doctor credentials, managing bookings, and monitoring platform health.',
+    steps: [
+      {
+        step: '01',
+        title: 'Verify Admin UID & Password',
+        desc: 'Sign in with your administrator UID and secured password.',
+      },
+      {
+        step: '02',
+        title: 'Onboard & Manage Doctors',
+        desc: 'Create doctor profiles, set or reset Doctor Login IDs and passwords anytime.',
+      },
+      {
+        step: '03',
+        title: 'Oversee Operations',
+        desc: 'Monitor appointments, payments, promo codes, support tickets, and platform rules.',
+      },
+    ],
+  },
+};
+
+function parseRoleParam(raw) {
+  const val = String(raw || '').trim().toLowerCase();
+  if (val === 'doctor') return 'DOCTOR';
+  if (val === 'admin') return 'ADMIN';
+  return 'PATIENT';
+}
+
+function EyeIcon({ open }) {
+  return open ? (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  ) : (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
+      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+      <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+      <line x1="1" y1="1" x2="23" y2="23" />
+    </svg>
+  );
+}
+
 export default function Login() {
-  const [mobile, setMobile] = useState('');
-  const [otpId, setOtpId] = useState(null);
-  const [code, setCode] = useState('');
-  const [devCode, setDevCode] = useState(null);
-  const [resendIn, setResendIn] = useState(0);
-  const [otpRequested, setOtpRequested] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialRole = parseRoleParam(searchParams.get('role'));
+  const initialMode =
+    initialRole === 'PATIENT' && String(searchParams.get('mode') || '').toLowerCase() === 'register'
+      ? 'register'
+      : 'login';
+
+  const [role, setRole] = useState(initialRole);
+  const [mode, setMode] = useState(initialMode); // 'login' | 'register' (Patient only)
+
+  // Login state
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+
+  // Patient registration state
+  const [regName, setRegName] = useState('');
+  const [regMobile, setRegMobile] = useState('');
+  const [regPassword, setRegPassword] = useState('');
+  const [regConfirm, setRegConfirm] = useState('');
+  const [regGender, setRegGender] = useState('MALE');
+  const [regAge, setRegAge] = useState('');
+  const [regCity, setRegCity] = useState('');
+  const [regConsent, setRegConsent] = useState(true);
+  const [showRegPassword, setShowRegPassword] = useState(false);
+
+  // Policy acceptance step (for pre-existing accounts without policy timestamp)
   const [needsPolicy, setNeedsPolicy] = useState(false);
   const [agreed, setAgreed] = useState(false);
+
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const { account, refresh } = useAuth();
+
+  const { account, refresh, logout } = useAuth();
   const navigate = useNavigate();
   const { state } = useLocation();
-  const cooldownRef = useRef(null);
   const returnTo = /^\/consultation\/[\w-]+$/.test(state?.consultationPath || '') ? state.consultationPath : null;
+
+  // Sync URL query params (?role=...&mode=...) into local state when navigating from LandingPage
+  useEffect(() => {
+    const nextRole = parseRoleParam(searchParams.get('role'));
+    const nextMode =
+      nextRole === 'PATIENT' && String(searchParams.get('mode') || '').toLowerCase() === 'register'
+        ? 'register'
+        : 'login';
+    setRole(nextRole);
+    setMode(nextMode);
+    setError('');
+  }, [searchParams]);
 
   useEffect(() => {
     if (account && !account.acceptedPolicy) {
@@ -29,133 +175,146 @@ export default function Login() {
     }
   }, [account]);
 
-  useEffect(() => () => {
-    if (cooldownRef.current) clearInterval(cooldownRef.current);
-  }, []);
+  const roleMeta = ROLE_CONFIG[role] || ROLE_CONFIG.PATIENT;
 
-  const clearCooldown = () => {
-    if (cooldownRef.current) {
-      clearInterval(cooldownRef.current);
-      cooldownRef.current = null;
-    }
-    setResendIn(0);
-  };
-
-  const tickResendCooldown = (seconds) => {
-    clearCooldown();
-    let remaining = seconds;
-    setResendIn(remaining);
-    if (remaining <= 0) return;
-    cooldownRef.current = setInterval(() => {
-      remaining -= 1;
-      setResendIn(Math.max(0, remaining));
-      if (remaining <= 0) clearCooldown();
-    }, 1000);
-  };
-
-  const handleMobileChange = (nextVal) => {
-    const digits = nextVal.replace(/[^\d]/g, '');
-    setMobile(digits);
-    if (otpRequested) {
-      clearCooldown();
-      setOtpRequested(false);
-      setOtpId(null);
-      setCode('');
-      setDevCode(null);
-      setError('');
-    }
-  };
-
-  const requestOtp = async (e) => {
-    e?.preventDefault();
-    if (!mobile) return;
+  const switchRole = (nextRole) => {
+    setRole(nextRole);
+    const nextMode = nextRole === 'PATIENT' ? mode : 'login';
+    setMode(nextMode);
+    setIdentifier('');
+    setPassword('');
     setError('');
-    setBusy(true);
-    try {
-      const cleanDigits = mobile.replace(/[^\d]/g, '').replace(/^0+/, '');
-      const normalized10 =
-        cleanDigits.length === 12 && cleanDigits.startsWith('91') ? cleanDigits.slice(2) : cleanDigits;
-      const formattedMobile = `+91${normalized10}`;
-      const res = await api.post('/auth/otp/request', { mobile: formattedMobile });
-      if (res.data.bypassed) {
-        if (res.data.needsPolicyAcceptance) {
-          setNeedsPolicy(true);
-        } else {
-          await refresh();
-          const role = res.data.account?.role;
-          if (returnTo) {
-            navigate(returnTo, { replace: true });
-          } else if (role === 'DOCTOR') {
-            navigate('/doctor', { replace: true });
-          } else if (role === 'ADMIN') {
-            navigate('/admin', { replace: true });
-          } else {
-            navigate('/patient', { replace: true });
-          }
-        }
-        return;
-      }
-      setOtpId(res.data.otpId);
-      const receivedCode = res.data.devCode || res.data.code || null;
-      setDevCode(receivedCode);
-      if (receivedCode) {
-        setCode(String(receivedCode));
-      }
-      setResendIn(res.data.resendCooldownSeconds || 30);
-      setOtpRequested(true);
-      tickResendCooldown(res.data.resendCooldownSeconds || 30);
-    } catch (err) {
-      setError(apiErrorMessage(err));
-    } finally {
-      setBusy(false);
+    const nextParams = { role: ROLE_CONFIG[nextRole].param };
+    if (nextRole === 'PATIENT' && nextMode === 'register') {
+      nextParams.mode = 'register';
     }
+    setSearchParams(nextParams, { replace: true, state });
   };
 
-  const resendOtp = async () => {
-    if (!otpId) return;
+  const switchMode = (nextMode) => {
+    setMode(nextMode);
     setError('');
-    setBusy(true);
-    try {
-      const res = await api.post('/auth/otp/resend', { otpId });
-      setOtpId(res.data.otpId);
-      const receivedCode = res.data.devCode || res.data.code || null;
-      setDevCode(receivedCode);
-      if (receivedCode) {
-        setCode(String(receivedCode));
-      }
-      setResendIn(res.data.resendCooldownSeconds || 30);
-      tickResendCooldown(res.data.resendCooldownSeconds || 30);
-    } catch (err) {
-      setError(apiErrorMessage(err));
-    } finally {
-      setBusy(false);
+    const nextParams = { role: 'patient' };
+    if (nextMode === 'register') {
+      nextParams.mode = 'register';
+    }
+    setSearchParams(nextParams, { replace: true, state });
+  };
+
+  const redirectAfterAuth = async (accountRole) => {
+    await refresh();
+    if (returnTo) {
+      navigate(returnTo, { replace: true });
+    } else if (accountRole === 'DOCTOR') {
+      navigate('/doctor', { replace: true });
+    } else if (accountRole === 'ADMIN') {
+      navigate('/admin', { replace: true });
+    } else {
+      navigate('/patient', { replace: true });
     }
   };
 
-  const verifyOtp = async (e) => {
-    e?.preventDefault();
-    if (!otpId || !code) {
-      setError('Please enter the OTP sent to your phone.');
+  const formatIndianMobile = (raw) => {
+    const cleanDigits = String(raw || '').replace(/[^\d]/g, '').replace(/^0+/, '');
+    const normalized10 =
+      cleanDigits.length === 12 && cleanDigits.startsWith('91') ? cleanDigits.slice(2) : cleanDigits;
+    return normalized10.length === 10 ? `+91${normalized10}` : String(raw || '').trim();
+  };
+
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    setError('');
+
+    const rawId = identifier.trim();
+    if (!rawId) {
+      setError(
+        role === 'ADMIN'
+          ? 'Please enter your Admin UID.'
+          : role === 'DOCTOR'
+          ? 'Please enter your Doctor ID or registered mobile number.'
+          : 'Please enter your 10-digit mobile number.'
+      );
       return;
     }
-    setError('');
+    if (!password) {
+      setError('Please enter your password.');
+      return;
+    }
+
     setBusy(true);
     try {
-      const res = await api.post('/auth/otp/verify', { otpId, code });
+      const payloadIdentifier = role === 'PATIENT' ? formatIndianMobile(rawId) : rawId;
+      const res = await api.post('/auth/login', {
+        identifier: payloadIdentifier,
+        password,
+        role,
+      });
+
+      if (res.data?.token) {
+        setStoredAuthToken(res.data.token);
+      }
+
       if (res.data.needsPolicyAcceptance) {
         setNeedsPolicy(true);
       } else {
-        await refresh();
-        const role = res.data.account?.role;
-        if (returnTo) {
-          navigate(returnTo, { replace: true });
-        } else if (role === 'DOCTOR') {
-          navigate('/doctor', { replace: true });
-        } else if (role === 'ADMIN') {
-          navigate('/admin', { replace: true });
-        } else {
-          navigate('/patient', { replace: true });
-        }
+        await redirectAfterAuth(res.data.account?.role);
+      }
+    } catch (err) {
+      setError(apiErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRegister = async (e) => {
+    e.preventDefault();
+    setError('');
+
+    const cleanName = regName.trim();
+    const digits = regMobile.replace(/[^\d]/g, '').replace(/^0+/, '');
+    const mobile10 = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
+
+    if (cleanName.length < 2) {
+      setError('Please enter your full name (at least 2 characters).');
+      return;
+    }
+    if (mobile10.length !== 10) {
+      setError('Please enter a valid 10-digit mobile number.');
+      return;
+    }
+    if (regPassword.length < 6) {
+      setError('Password must be at least 6 characters long.');
+      return;
+    }
+    if (regPassword !== regConfirm) {
+      setError('Passwords do not match. Please re-enter carefully.');
+      return;
+    }
+    if (!regConsent) {
+      setError('Please accept the Privacy Policy and Terms of Teleconsultation to continue.');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const res = await api.post('/auth/register', {
+        name: cleanName,
+        mobile: `+91${mobile10}`,
+        password: regPassword,
+        gender: regGender,
+        age: regAge ? Number(regAge) : undefined,
+        city: regCity.trim() || undefined,
+        acceptPolicy: regConsent,
+      });
+
+      if (res.data?.token) {
+        setStoredAuthToken(res.data.token);
+      }
+
+      if (res.data.needsPolicyAcceptance) {
+        setNeedsPolicy(true);
+      } else {
+        await redirectAfterAuth(res.data.account?.role || 'PATIENT');
       }
     } catch (err) {
       setError(apiErrorMessage(err));
@@ -169,17 +328,7 @@ export default function Login() {
     setError('');
     try {
       const res = await api.post('/auth/accept-policy');
-      await refresh();
-      const role = res.data.account?.role;
-      if (returnTo) {
-        navigate(returnTo, { replace: true });
-      } else if (role === 'DOCTOR') {
-        navigate('/doctor', { replace: true });
-      } else if (role === 'ADMIN') {
-        navigate('/admin', { replace: true });
-      } else {
-        navigate('/patient', { replace: true });
-      }
+      await redirectAfterAuth(res.data.account?.role);
     } catch (err) {
       setError(apiErrorMessage(err));
     } finally {
@@ -189,329 +338,680 @@ export default function Login() {
 
   return (
     <div className="login-page min-h-screen flex flex-col justify-between font-sans text-slate-900 overflow-x-clip">
+      {/* Live Animated Sky-Blue Healthcare Backdrop Behind Page */}
       <div className="login-backdrop" aria-hidden="true">
-        <div className="login-glow login-glow--teal" />
-        <div className="login-glow login-glow--gold" />
+        <AnimatePresence initial={false}>
+          <motion.img
+            key={`login-bg-${roleMeta.key}`}
+            src={roleMeta.image}
+            alt=""
+            initial={{ opacity: 0, scale: 1.07 }}
+            animate={{ opacity: 0.16, scale: [1.01, 1.05, 1.01] }}
+            exit={{ opacity: 0 }}
+            transition={{
+              opacity: { duration: 0.9, ease: [0.22, 1, 0.36, 1] },
+              scale: { duration: 18, repeat: Infinity, ease: 'easeInOut' },
+            }}
+            className="absolute inset-0 w-full h-full object-cover object-center select-none"
+          />
+        </AnimatePresence>
+
+        {/* Soft Frosted Sky Veil */}
+        <div className="absolute inset-0 bg-gradient-to-br from-[#E4F3FE]/85 via-[#EFF8FF]/75 to-[#E4F3FE]/90" />
+
+        {/* Drifting Ambient Sky Orbs */}
+        <div className="login-glow login-glow--sky" />
+        <div className="login-glow login-glow--azure" />
+        <div className="login-glow login-glow--mist" />
+
+        {/* Expanding Soft Sonar Pulse Rings */}
+        <div className="login-pulse-ring top-[14%] left-[8%] h-44 w-44" />
+        <div className="login-pulse-ring top-[14%] left-[8%] h-44 w-44" style={{ animationDelay: '-3.5s' }} />
+        <div className="login-pulse-ring bottom-[12%] right-[6%] h-56 w-56" style={{ animationDelay: '-2s' }} />
+        <div className="login-pulse-ring bottom-[12%] right-[6%] h-56 w-56" style={{ animationDelay: '-5.5s' }} />
+
+        {/* Live Sweeping Medical ECG Heartbeat Line */}
+        <svg
+          viewBox="0 0 1600 180"
+          preserveAspectRatio="none"
+          className="login-ecg-wave top-[22%] sm:top-[26%]"
+        >
+          <path
+            d="M0 95 H310 L345 95 L368 42 L392 146 L422 24 L448 118 L472 95 H860 L892 95 L916 52 L938 134 L964 38 L988 112 L1012 95 H1600"
+            fill="none"
+            stroke="#0284C7"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="login-ecg-path"
+          />
+        </svg>
+
+        {/* Floating Frosted Glass Medical Motifs (Desktop & Tablet) */}
+        <div
+          className="login-float-chip hidden sm:flex top-[14%] left-[4%] lg:left-[6%] h-12 w-12"
+          style={{ '--float-dur': '9.5s' }}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" className="w-5 h-5">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+        </div>
+
+        <div
+          className="login-float-chip hidden md:flex top-[18%] right-[5%] lg:right-[7%] h-14 w-14"
+          style={{ '--float-dur': '12s', animationDelay: '-3s' }}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="w-6 h-6">
+            <path d="M12 21s-7-4.5-9-9.5C1.5 7.5 4.5 4 8 4c2 0 3.5 1.2 4 2.5C12.5 5.2 14 4 16 4c3.5 0 6.5 3.5 5 7.5-2 5-9 9.5-9 9.5Z" />
+          </svg>
+        </div>
+
+        <div
+          className="login-float-chip hidden md:flex bottom-[16%] left-[5%] h-12 w-12"
+          style={{ '--float-dur': '11s', animationDelay: '-5s' }}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5">
+            <path d="M12 2 3 7v6c0 5 4 8.5 9 9 5-.5 9-4 9-9V7l-9-5Z" />
+          </svg>
+        </div>
+
+        <div
+          className="login-float-chip hidden sm:flex bottom-[18%] right-[4%] lg:right-[6%] h-12 w-12"
+          style={{ '--float-dur': '10.5s', animationDelay: '-2s' }}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5">
+            <path d="M4 4v5a4 4 0 0 0 8 0V4M8 13v3a4 4 0 0 0 8 0v-2m0 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0Z" />
+          </svg>
+        </div>
       </div>
 
-      {/* Top Glass Header */}
-      <header className="w-full border-b border-slate-200/70 bg-white/80 backdrop-blur-xl">
-        <div className="max-w-7xl mx-auto py-3 sm:py-4 px-4 sm:px-10 flex items-center justify-between gap-2">
-          <div
-            onClick={() => navigate('/')}
-            className="flex items-center gap-2 sm:gap-3 cursor-pointer group min-w-0"
-            title="Back to Home"
-          >
-            <TuskMedWordmark
-              className="h-7 sm:h-11 w-auto transition-transform duration-200 group-hover:scale-[1.02]"
-              primaryColor="#0F172A"
-              accentColor="#059669"
-            />
-          </div>
+      {/* Top Frosted Glassbar Header */}
+      <header className="sticky top-0 z-30 w-full border-b border-white/85 bg-white/80 backdrop-blur-xl shadow-[0_6px_24px_-12px_rgba(2,132,199,0.16)]">
+        <div className="max-w-7xl mx-auto py-3 sm:py-3.5 px-4 sm:px-8 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => navigate('/')}
-            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+            className="flex items-center gap-2 sm:gap-3 cursor-pointer group min-w-0 focus:outline-none rounded-xl"
+            title="Back to Home"
+          >
+            <TuskMedWordmark
+              className="h-7 sm:h-10 w-auto transition-transform duration-200 group-hover:scale-[1.02]"
+              primaryColor="#0F172A"
+              accentColor="#0369A1"
+            />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl border border-sky-200/80 bg-white/90 hover:bg-sky-50 text-xs sm:text-sm font-semibold text-slate-700 hover:text-sky-900 shadow-sm transition-all cursor-pointer shrink-0"
           >
             <span>&larr;</span>
-            <span className="hidden xs:inline sm:inline">Back to Home</span>
+            <span className="hidden sm:inline">Back to Home</span>
             <span className="sm:hidden">Home</span>
           </button>
         </div>
       </header>
 
-      {/* Main Split Card Container */}
-      <main className="flex-1 w-full max-w-6xl mx-auto px-3.5 sm:px-8 py-5 sm:py-12 flex flex-col justify-center items-center">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-8 w-full items-stretch">
-          {/* Left Panel: Clinical Trust & How It Works (5 Cols — appears below form on mobile) */}
-          <div className="order-2 lg:order-1 lg:col-span-5 rounded-2xl sm:rounded-3xl bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 text-white p-5 sm:p-10 shadow-2xl border border-slate-800 flex flex-col justify-between relative overflow-hidden">
-            <div className="pointer-events-none absolute -top-24 -right-24 w-72 h-72 rounded-full bg-emerald-500/15 blur-3xl" />
-            <div className="pointer-events-none absolute -bottom-24 -left-24 w-72 h-72 rounded-full bg-teal-500/15 blur-3xl" />
+      {/* Main Executive Split Container */}
+      <main className="relative z-10 flex-1 w-full max-w-6xl mx-auto px-3.5 sm:px-6 lg:px-8 py-6 sm:py-10 flex flex-col justify-center items-center">
+        <div className="grid grid-cols-1 min-[920px]:grid-cols-12 gap-5 sm:gap-7 w-full items-stretch">
+          {/* Left Panel: Deep Sky-Navy Executive Context Card (5 Cols — below form on mobile) */}
+          <div className="order-2 min-[920px]:order-1 min-[920px]:col-span-5 rounded-3xl bg-gradient-to-br from-[#061326] via-[#0B2240] to-[#0B355A] text-white p-5 sm:p-7 lg:p-8 shadow-[0_28px_70px_-20px_rgba(2,132,199,0.42)] border border-sky-300/20 flex flex-col justify-between relative overflow-hidden">
+            {/* Luminous Top Hairline & Architectural Ambient Glows */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-sky-300/75 to-transparent"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-24 -right-24 w-72 h-72 rounded-full bg-sky-400/25 blur-3xl"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -bottom-24 -left-24 w-72 h-72 rounded-full bg-cyan-400/15 blur-3xl"
+            />
 
-            <div className="relative z-10 space-y-6">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-[11px] font-bold uppercase tracking-wider">
-                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-                Passwordless WhatsApp Auth
+            <div className="relative z-10 space-y-5">
+              {/* Role Badge Pill with Icon */}
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-sky-400/15 backdrop-blur-md border border-sky-300/30 text-sky-200 text-[11px] font-bold uppercase tracking-wider shadow-sm">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5 text-sky-300 shrink-0">
+                  <path d={roleMeta.icon} />
+                </svg>
+                <span>{roleMeta.badge}</span>
               </div>
 
-              <div className="space-y-2.5">
-                <h1 className="text-2xl sm:text-3xl font-black text-white font-display leading-tight">
-                  One unified login for your entire family&apos;s care.
+              {/* Headline & Subtitle */}
+              <div className="space-y-2">
+                <h1 className="text-2xl sm:text-[27px] font-bold text-white font-display leading-snug tracking-tight">
+                  {roleMeta.title}
                 </h1>
-                <p className="text-sm text-slate-300 leading-relaxed">
-                  Sign in securely with your mobile number. No passwords to remember—instant verification via WhatsApp OTP.
+                <p className="text-xs sm:text-[13.5px] text-sky-100/80 leading-relaxed">
+                  {roleMeta.subtitle}
                 </p>
               </div>
 
-              {/* 3 Steps Vertical Timeline */}
-              <div className="space-y-4 pt-2">
-                {[
-                  {
-                    step: '01',
-                    title: 'Verify Mobile via OTP',
-                    desc: 'Enter your 10-digit mobile number to receive an instant verification code.',
-                    icon: (
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-5 h-5">
-                        <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
-                      </svg>
-                    ),
-                  },
-                  {
-                    step: '02',
-                    title: 'Choose Specialist & Slot',
-                    desc: 'Browse verified doctors, view live slot availability, or post a symptom query.',
-                    icon: (
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-5 h-5">
-                        <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                        <line x1="16" y1="2" x2="16" y2="6" />
-                        <line x1="8" y1="2" x2="8" y2="6" />
-                        <line x1="3" y1="10" x2="21" y2="10" />
-                      </svg>
-                    ),
-                  },
-                  {
-                    step: '03',
-                    title: 'Join HD Video Call & Get Rx',
-                    desc: 'Consult face-to-face in our encrypted WebRTC room and download your digital Rx.',
-                    icon: (
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-5 h-5">
-                        <polygon points="23 7 16 12 23 17 23 7" />
-                        <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-                      </svg>
-                    ),
-                  },
-                ].map((item) => (
+              {/* Stylish Frosted Role Photo Showcase (Patient / Doctor / Admin) */}
+              <div className="relative aspect-[16/9] w-full rounded-2xl overflow-hidden border border-sky-300/25 bg-sky-950/60 shadow-[0_14px_34px_-14px_rgba(2,132,199,0.5)]">
+                <AnimatePresence mode="wait">
+                  <motion.img
+                    key={`role-preview-${roleMeta.key}`}
+                    src={roleMeta.image}
+                    alt={roleMeta.imageAlt}
+                    initial={{ opacity: 0, scale: 1.05 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+                    className="w-full h-full object-cover object-center"
+                  />
+                </AnimatePresence>
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/65 via-slate-950/10 to-transparent"
+                />
+                <div className="absolute bottom-2.5 left-3 right-3 flex items-center text-[11px] font-semibold text-white/95">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-950/60 backdrop-blur-md border border-white/15 px-3 py-1">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                    ArogyaDisha {roleMeta.label} Portal
+                  </span>
+                </div>
+              </div>
+
+              {/* Connected Luminous 3-Step Workflow Timeline */}
+              <div className="relative space-y-2.5 pt-1">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-[29px] top-8 bottom-8 w-px bg-gradient-to-b from-sky-400/60 via-sky-300/30 to-transparent"
+                />
+                {roleMeta.steps.map((item) => (
                   <div
                     key={item.step}
-                    className="flex items-start gap-3.5 p-3.5 rounded-2xl bg-white/5 border border-white/10 hover:bg-white/10 transition-colors"
+                    className="group relative flex items-start gap-3.5 p-3.5 rounded-2xl bg-white/[0.06] hover:bg-white/[0.1] backdrop-blur-md border border-white/10 hover:border-sky-300/40 transition-all duration-200"
                   >
-                    <div className="h-10 w-10 rounded-xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 flex items-center justify-center shrink-0">
-                      {item.icon}
+                    <div className="relative z-10 h-8 w-8 rounded-xl bg-gradient-to-br from-sky-500/35 to-sky-700/40 border border-sky-300/40 text-sky-100 flex items-center justify-center font-mono text-xs font-bold shrink-0 shadow-sm group-hover:scale-105 transition-transform">
+                      {item.step}
                     </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-[10px] font-mono font-bold text-emerald-400">{item.step}</span>
-                        <h3 className="text-sm font-bold text-white">{item.title}</h3>
-                      </div>
-                      <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">{item.desc}</p>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-sm font-bold text-white leading-snug group-hover:text-sky-200 transition-colors">
+                        {item.title}
+                      </h3>
+                      <p className="text-xs text-slate-300/90 mt-0.5 leading-relaxed">{item.desc}</p>
                     </div>
                   </div>
                 ))}
               </div>
             </div>
 
-            <div className="relative z-10 pt-6 mt-6 border-t border-white/10 flex items-center justify-between text-xs text-slate-400">
-              <span>Patients &middot; Doctors &middot; Admins</span>
-              <span className="text-emerald-400 font-semibold">🔒 256-Bit SSL</span>
+            {/* Interactive Role Pill Footer */}
+            <div className="relative z-10 pt-5 mt-5 border-t border-white/10 flex flex-wrap items-center gap-2 text-[11px]">
+              {[
+                { key: 'PATIENT', label: 'Patients' },
+                { key: 'DOCTOR', label: 'Doctors' },
+                { key: 'ADMIN', label: 'Admins' },
+              ].map((pill) => {
+                const isCurrent = role === pill.key;
+                return (
+                  <button
+                    key={pill.key}
+                    type="button"
+                    onClick={() => switchRole(pill.key)}
+                    className={`px-3 py-1 rounded-full border font-semibold transition-all cursor-pointer ${
+                      isCurrent
+                        ? 'bg-sky-500/25 border-sky-300/50 text-white shadow-sm'
+                        : 'bg-white/[0.04] border-white/10 text-sky-200/75 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {/* Right Panel: Interactive OTP Login Form (7 Cols — appears first on mobile) */}
-          <div className="order-1 lg:order-2 lg:col-span-7 bg-white rounded-2xl sm:rounded-3xl p-5 sm:p-10 lg:p-11 shadow-elevated border border-slate-200/90 flex flex-col justify-between">
-            <div className="max-w-md mx-auto w-full space-y-5 sm:space-y-6 my-auto">
-              {/* Header */}
-              <div className="space-y-1.5">
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">
-                  <span>🩺</span>
-                  <span>MediCore Solutions Portal</span>
-                </div>
-                <h2 className="text-xl sm:text-3xl font-black text-slate-900 font-display">
-                  Sign in or create account
-                </h2>
-                <p className="text-xs sm:text-sm text-slate-500">
-                  Enter your mobile number to receive a 6-digit verification code.
-                </p>
-              </div>
+          {/* Right Panel: Frosted Glass Role-Based Sign In & Registration Card (7 Cols — first on mobile) */}
+          <div className="order-1 min-[920px]:order-2 min-[920px]:col-span-7 bg-white/85 backdrop-blur-2xl rounded-3xl border border-white/95 ring-1 ring-slate-900/[0.06] shadow-[0_24px_60px_-24px_rgba(2,132,199,0.22)] overflow-hidden flex flex-col">
+            <div className="h-1 w-full bg-sky-600" />
 
-              {/* Error Banner */}
-              <AnimatePresence>
-                {error && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -6, height: 0 }}
-                    animate={{ opacity: 1, y: 0, height: 'auto' }}
-                    exit={{ opacity: 0, height: 0 }}
-                    className="text-xs sm:text-sm text-rose-700 bg-rose-50 border border-rose-200 rounded-2xl px-4 py-3 overflow-hidden font-medium flex items-center gap-2"
-                  >
-                    <span>⚠️</span>
-                    <span>{error}</span>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              {/* Prominent On-Screen 6-Digit Verification Code Display */}
-              {devCode && (
-                <div className="rounded-2xl bg-gradient-to-r from-emerald-950 via-slate-900 to-emerald-950 text-white p-3.5 sm:p-5 border-2 border-emerald-500 shadow-lg space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">
-                      <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400 animate-ping" />
-                      <span>Your 6-Digit Verification Code</span>
+            <div className="p-5 sm:p-8 lg:p-10 flex-1 flex flex-col justify-center">
+              <div className="max-w-lg mx-auto w-full space-y-5">
+                {/* Active Session Banner (prevents confusion if already signed in) */}
+                {account && account.acceptedPolicy && (
+                  <div className="rounded-2xl bg-sky-50/90 border border-sky-200/90 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-sky-950">
+                        Signed in as {account.role.charAt(0) + account.role.slice(1).toLowerCase()}
+                        {account.loginId ? ` (${account.loginId})` : account.mobile ? ` (${account.mobile})` : ''}
+                      </div>
+                      <p className="text-[11px] text-sky-800 mt-0.5">
+                        Your session is active. Continue to your portal or sign out to switch accounts.
+                      </p>
                     </div>
-                    <span className="text-[11px] font-bold text-emerald-400 bg-emerald-500/15 px-2.5 py-0.5 rounded-full shrink-0">
-                      ✓ Auto-filled below
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => redirectAfterAuth(account.role)}
+                        className="rounded-xl bg-sky-700 hover:bg-sky-800 text-white py-1.5 px-3 text-xs font-bold whitespace-nowrap shadow-sm transition-colors cursor-pointer"
+                      >
+                        Open Portal &rarr;
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await logout();
+                          setError('');
+                        }}
+                        className="rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 py-1.5 px-3 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer"
+                      >
+                        Sign Out
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Role Switcher Segmented Glass Rail */}
+                <div className="space-y-2">
+                  <div className="text-[11px] font-bold uppercase tracking-[0.12em] text-slate-500">
+                    Sign In / Register As
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl bg-sky-50/85 border border-sky-200/70">
+                    {(['PATIENT', 'DOCTOR', 'ADMIN']).map((roleKey) => {
+                      const active = role === roleKey;
+                      const cfg = ROLE_CONFIG[roleKey];
+                      return (
+                        <button
+                          key={roleKey}
+                          type="button"
+                          onClick={() => switchRole(roleKey)}
+                          className={`inline-flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                            active
+                              ? 'bg-sky-700 text-white shadow-sm'
+                              : 'text-slate-600 hover:text-sky-900 hover:bg-white/80'
+                          }`}
+                        >
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5 shrink-0 hidden min-[380px]:block">
+                            <path d={cfg.icon} />
+                          </svg>
+                          <span>{cfg.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Header + Patient Sign In / Register Mode Toggle */}
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <h2 className="text-xl sm:text-2xl font-bold text-slate-900 font-display tracking-tight">
+                      {role === 'PATIENT'
+                        ? mode === 'register'
+                          ? 'Create Patient Account'
+                          : 'Patient Sign In'
+                        : role === 'DOCTOR'
+                        ? 'Doctor Portal Sign In'
+                        : 'Admin Console Sign In'}
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-600">
+                      {role === 'PATIENT'
+                        ? mode === 'register'
+                          ? 'Register with your mobile number and password to start booking.'
+                          : 'Sign in with your registered mobile number and password.'
+                        : role === 'DOCTOR'
+                        ? 'Enter the Doctor ID (or mobile) and password provided by Admin.'
+                        : 'Enter your Administrator UID and password.'}
+                    </p>
                   </div>
 
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
-                    <div className="grid grid-cols-6 gap-1.5 sm:gap-2 flex-1">
-                      {String(devCode)
-                        .split('')
-                        .map((digit, idx) => (
-                          <span
-                            key={idx}
-                            className="h-10 sm:h-12 w-full rounded-xl bg-white/10 border border-emerald-400/40 flex items-center justify-center font-mono text-lg sm:text-2xl font-black text-emerald-300 shadow-inner"
-                          >
-                            {digit}
-                          </span>
-                        ))}
+                  {role === 'PATIENT' && !needsPolicy && (
+                    <div className="inline-flex rounded-xl bg-sky-50 border border-sky-200/80 p-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => switchMode('login')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                          mode === 'login'
+                            ? 'bg-sky-700 text-white shadow-sm'
+                            : 'text-sky-800 hover:bg-white/80'
+                        }`}
+                      >
+                        Sign In
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => switchMode('register')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                          mode === 'register'
+                            ? 'bg-sky-700 text-white shadow-sm'
+                            : 'text-sky-800 hover:bg-white/80'
+                        }`}
+                      >
+                        Register
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Error Banner */}
+                <AnimatePresence>
+                  {error && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -6, height: 0 }}
+                      animate={{ opacity: 1, y: 0, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      className="text-xs sm:text-sm text-rose-700 bg-rose-50 border border-rose-200 rounded-2xl px-4 py-3 overflow-hidden font-medium flex items-start gap-2"
+                    >
+                      <span className="shrink-0 mt-0.5">⚠️</span>
+                      <span>{error}</span>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                {/* Policy Acceptance Step */}
+                {needsPolicy ? (
+                  <div className="space-y-4 pt-1">
+                    <div className="p-4 sm:p-5 rounded-2xl bg-sky-50/55 border border-sky-100 space-y-3">
+                      <div className="text-sm font-bold text-slate-900">Terms &amp; Telemedicine Consent</div>
+                      <p className="text-xs text-slate-600 leading-relaxed">
+                        Before accessing your healthcare dashboard, please review and accept our patient privacy and teleconsultation terms.
+                      </p>
+                      <label className="flex items-start gap-3 text-xs sm:text-sm bg-white border border-slate-200 rounded-xl p-3.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-sky-700"
+                          checked={agreed}
+                          onChange={(e) => setAgreed(e.target.checked)}
+                        />
+                        <span className="text-slate-700">
+                          I agree to the <span className="font-bold text-sky-700">Privacy Policy</span> and{' '}
+                          <span className="font-bold text-sky-700">Terms of Teleconsultation Service</span>.
+                        </span>
+                      </label>
                     </div>
 
                     <button
                       type="button"
-                      onClick={() => {
-                        setCode(String(devCode));
-                        navigator.clipboard?.writeText(String(devCode)).catch(() => {});
-                      }}
-                      className="w-full sm:w-auto px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs transition-colors cursor-pointer shrink-0"
+                      className="w-full min-h-[48px] rounded-xl bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white py-3 text-sm font-bold shadow-sm hover:shadow-md transition-all cursor-pointer"
+                      disabled={!agreed || busy}
+                      onClick={acceptPolicy}
                     >
-                      Copy / Fill
+                      {busy ? 'Activating Account…' : 'Continue to Dashboard →'}
                     </button>
                   </div>
-                </div>
-              )}
+                ) : role === 'PATIENT' && mode === 'register' ? (
+                  /* Patient Registration Form */
+                  <form className="space-y-4" onSubmit={handleRegister}>
+                    <div className="rounded-2xl bg-sky-50/50 border border-sky-100 p-4 sm:p-5 space-y-3.5">
+                      <div>
+                        <label className="label text-slate-700">Full Name *</label>
+                        <input
+                          type="text"
+                          className="input bg-white py-2.5 text-sm font-medium rounded-xl border-slate-200 focus:border-sky-500"
+                          placeholder="Enter your full name"
+                          value={regName}
+                          onChange={(e) => setRegName(e.target.value)}
+                          required
+                        />
+                      </div>
 
-              {/* Policy Modal / Step */}
-              {needsPolicy ? (
-                <div className="space-y-5 pt-2">
-                  <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
-                    <div className="text-sm font-bold text-slate-900">Terms &amp; Telemedicine Consent</div>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      Before accessing your healthcare dashboard, please review and accept our patient privacy and teleconsultation terms.
-                    </p>
-                    <label className="flex items-start gap-3 text-xs sm:text-sm bg-white border border-slate-200 rounded-xl p-3.5 cursor-pointer">
+                      <div>
+                        <label className="label text-slate-700">Mobile Number *</label>
+                        <div className="flex rounded-xl bg-white border border-slate-200 overflow-hidden focus-within:ring-2 focus-within:ring-sky-500/20 focus-within:border-sky-500 transition-all">
+                          <div className="flex items-center gap-1.5 px-3 bg-sky-50/80 text-xs sm:text-sm font-bold text-sky-900 border-r border-slate-200 select-none shrink-0">
+                            <span>+91</span>
+                          </div>
+                          <input
+                            type="tel"
+                            maxLength={10}
+                            className="min-w-0 w-full flex-1 bg-transparent px-3 py-2.5 text-sm font-semibold text-slate-900 focus:outline-none placeholder:text-slate-400 placeholder:font-normal"
+                            placeholder="10-digit mobile number"
+                            value={regMobile}
+                            onChange={(e) => setRegMobile(e.target.value.replace(/[^\d]/g, '').slice(0, 10))}
+                            required
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="label text-slate-700">Password *</label>
+                          <div className="relative">
+                            <input
+                              type={showRegPassword ? 'text' : 'password'}
+                              className="input bg-white py-2.5 pr-10 text-sm rounded-xl border-slate-200 focus:border-sky-500"
+                              placeholder="Min 6 characters"
+                              value={regPassword}
+                              onChange={(e) => setRegPassword(e.target.value)}
+                              minLength={6}
+                              required
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowRegPassword((v) => !v)}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-sky-700 cursor-pointer"
+                              aria-label={showRegPassword ? 'Hide password' : 'Show password'}
+                            >
+                              <EyeIcon open={showRegPassword} />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="label text-slate-700">Confirm Password *</label>
+                          <input
+                            type={showRegPassword ? 'text' : 'password'}
+                            className="input bg-white py-2.5 text-sm rounded-xl border-slate-200 focus:border-sky-500"
+                            placeholder="Re-enter password"
+                            value={regConfirm}
+                            onChange={(e) => setRegConfirm(e.target.value)}
+                            minLength={6}
+                            required
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="label text-slate-700">Gender</label>
+                          <select
+                            className="input bg-white py-2.5 text-xs sm:text-sm rounded-xl border-slate-200 focus:border-sky-500"
+                            value={regGender}
+                            onChange={(e) => setRegGender(e.target.value)}
+                          >
+                            <option value="MALE">Male</option>
+                            <option value="FEMALE">Female</option>
+                            <option value="OTHER">Other</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="label text-slate-700">Age</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={120}
+                            className="input bg-white py-2.5 text-xs sm:text-sm rounded-xl border-slate-200 focus:border-sky-500"
+                            placeholder="e.g. 28"
+                            value={regAge}
+                            onChange={(e) => setRegAge(e.target.value)}
+                          />
+                        </div>
+                        <div>
+                          <label className="label text-slate-700">City</label>
+                          <input
+                            type="text"
+                            className="input bg-white py-2.5 text-xs sm:text-sm rounded-xl border-slate-200 focus:border-sky-500"
+                            placeholder="Optional"
+                            value={regCity}
+                            onChange={(e) => setRegCity(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <label className="flex items-start gap-2.5 text-xs text-slate-600 bg-white/80 border border-slate-200/80 rounded-xl p-3 cursor-pointer">
                       <input
                         type="checkbox"
-                        className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                        checked={agreed}
-                        onChange={(e) => setAgreed(e.target.checked)}
+                        checked={regConsent}
+                        onChange={(e) => setRegConsent(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-sky-700"
                       />
-                      <span className="text-slate-700">
-                        I agree to the <span className="font-bold text-emerald-700">Privacy Policy</span> and{' '}
-                        <span className="font-bold text-emerald-700">Terms of Teleconsultation Service</span>.
+                      <span>
+                        I agree to the <span className="font-bold text-sky-700">Privacy Policy</span> and{' '}
+                        <span className="font-bold text-sky-700">Teleconsultation Terms</span>.
                       </span>
                     </label>
-                  </div>
 
-                  <button
-                    type="button"
-                    className="w-full btn-primary py-3.5 text-sm font-bold"
-                    disabled={!agreed || busy}
-                    onClick={acceptPolicy}
-                  >
-                    {busy ? 'Activating Account…' : 'Continue to Dashboard →'}
-                  </button>
-                </div>
-              ) : (
-                <form className="space-y-5" onSubmit={(e) => e.preventDefault()}>
-                  {/* Phone Number Field */}
-                  <div>
-                    <label className="label">Mobile Number</label>
-                    <div className="flex rounded-xl bg-slate-50 border border-slate-200 overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500/20 focus-within:border-emerald-500 focus-within:bg-white transition-all">
-                      <div className="flex items-center gap-2 px-3 sm:px-3.5 bg-slate-100/80 text-sm font-bold text-slate-700 border-r border-slate-200 select-none py-3 shrink-0">
-                        <svg className="w-5 h-3.5 rounded-[2px] shadow-sm shrink-0" viewBox="0 0 640 480">
-                          <path fill="#f93" d="M0 0h640v160H0z" />
-                          <path fill="#fff" d="M0 160h640v160H0z" />
-                          <path fill="#128807" d="M0 320h640v160H0z" />
-                          <g transform="matrix(3.2 0 0 3.2 320 240)">
-                            <circle r="20" fill="none" stroke="#008" strokeWidth="2" />
-                            <circle r="3.5" fill="#008" />
-                          </g>
-                        </svg>
-                        <span>+91</span>
-                      </div>
-                      <input
-                        type="tel"
-                        className="min-w-0 w-full flex-1 bg-transparent px-3 sm:px-3.5 py-3 text-sm font-bold text-slate-900 focus:outline-none placeholder:text-slate-400 placeholder:font-normal"
-                        placeholder="Enter 10-digit mobile number"
-                        value={mobile}
-                        onChange={(e) => handleMobileChange(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && !otpRequested && mobile && !busy) {
-                            e.preventDefault();
-                            requestOtp();
-                          }
-                        }}
-                        required
-                      />
-                    </div>
-                  </div>
-
-                  {/* Get / Resend OTP Button */}
-                  <div className="flex items-center gap-2">
                     <button
-                      type="button"
-                      onClick={otpRequested && resendIn <= 0 ? resendOtp : requestOtp}
-                      disabled={busy || !mobile || (otpRequested && resendIn > 0)}
-                      className={`w-full py-3 rounded-xl font-bold text-sm transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                        otpRequested
-                          ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 disabled:opacity-60'
-                          : 'btn-primary'
-                      }`}
+                      type="submit"
+                      disabled={busy}
+                      className="group/btn relative overflow-hidden w-full min-h-[48px] rounded-xl bg-sky-700 hover:bg-sky-800 disabled:opacity-60 text-white py-3 text-sm font-bold shadow-sm hover:shadow-md transition-all active:scale-[0.99] cursor-pointer flex items-center justify-center gap-2"
                     >
-                      {busy && !otpRequested
-                        ? 'Sending Verification Code…'
-                        : otpRequested
-                        ? resendIn > 0
-                          ? `Resend OTP available in ${resendIn}s`
-                          : '↻ Resend Verification Code'
-                        : 'Send Verification OTP →'}
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/25 to-transparent group-hover/btn:translate-x-[320%] transition-transform duration-700 ease-out"
+                      />
+                      <span className="relative z-10">{busy ? 'Creating Account…' : 'Create Patient Account →'}</span>
                     </button>
-                  </div>
 
-                  {/* Enter OTP Field */}
-                  <div className="pt-1 border-t border-slate-100">
-                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 mb-1.5">
-                      <label className="label !mb-0">6-Digit Verification Code</label>
-                      {otpRequested && (
-                        <span className="text-[11px] font-semibold text-emerald-600">Code sent to +91 {mobile}</span>
+                    <p className="text-center text-xs text-slate-500">
+                      Already registered?{' '}
+                      <button
+                        type="button"
+                        onClick={() => switchMode('login')}
+                        className="font-bold text-sky-700 hover:text-sky-900 hover:underline cursor-pointer"
+                      >
+                        Sign in here
+                      </button>
+                    </p>
+                  </form>
+                ) : (
+                  /* Sign In Form for Patient / Doctor / Admin */
+                  <form className="space-y-4" onSubmit={handleLogin}>
+                    <div className="rounded-2xl bg-sky-50/50 border border-sky-100 p-4 sm:p-5 space-y-4">
+                      {role === 'PATIENT' ? (
+                        <div>
+                          <label className="label text-slate-700">Mobile Number</label>
+                          <div className="flex rounded-xl bg-white border border-slate-200 overflow-hidden focus-within:ring-2 focus-within:ring-sky-500/20 focus-within:border-sky-500 transition-all">
+                            <div className="flex items-center gap-2 px-3.5 bg-sky-50/80 text-sm font-bold text-sky-900 border-r border-slate-200 select-none py-3 shrink-0">
+                              <span>+91</span>
+                            </div>
+                            <input
+                              type="tel"
+                              maxLength={10}
+                              className="min-w-0 w-full flex-1 bg-transparent px-3 py-3 text-sm font-semibold text-slate-900 focus:outline-none placeholder:text-slate-400 placeholder:font-normal"
+                              placeholder="Enter 10-digit mobile number"
+                              value={identifier}
+                              onChange={(e) => setIdentifier(e.target.value.replace(/[^\d]/g, '').slice(0, 10))}
+                              autoComplete="tel"
+                              required
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="label text-slate-700">
+                            {role === 'ADMIN' ? 'Admin UID' : 'Doctor ID or Mobile Number'}
+                          </label>
+                          <input
+                            type="text"
+                            className="input bg-white py-3 text-sm font-semibold rounded-xl border-slate-200 focus:border-sky-500"
+                            placeholder={
+                              role === 'ADMIN'
+                                ? 'Enter Admin UID'
+                                : 'e.g. DOC001 or registered mobile number'
+                            }
+                            value={identifier}
+                            onChange={(e) => setIdentifier(e.target.value)}
+                            autoComplete="username"
+                            required
+                          />
+                        </div>
                       )}
+
+                      <div>
+                        <label className="label text-slate-700">Password</label>
+                        <div className="relative">
+                          <input
+                            type={showPassword ? 'text' : 'password'}
+                            className="input bg-white py-3 pr-11 text-sm rounded-xl border-slate-200 focus:border-sky-500"
+                            placeholder="Enter your password"
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            autoComplete="current-password"
+                            required
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPassword((v) => !v)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-sky-700 cursor-pointer"
+                            aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          >
+                            <EyeIcon open={showPassword} />
+                          </button>
+                        </div>
+                      </div>
                     </div>
-                    <input
-                      type="text"
-                      maxLength={6}
-                      className="input font-mono text-base font-bold tracking-[0.35em] text-center py-3"
-                      placeholder="••••••"
-                      value={code}
-                      onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
-                    />
-                  </div>
 
-                  {/* Verify & Login Button */}
-                  <button
-                    type="button"
-                    onClick={verifyOtp}
-                    disabled={busy || !code || code.length < 4}
-                    className="w-full btn-primary py-3.5 text-sm font-bold flex items-center justify-center gap-2"
-                  >
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
-                      <polyline points="20 6 9 17 4 12" />
-                    </svg>
-                    <span>{busy ? 'Verifying & Signing In…' : 'Verify & Access Portal'}</span>
-                  </button>
-                </form>
-              )}
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="group/btn relative overflow-hidden w-full min-h-[48px] rounded-xl bg-sky-700 hover:bg-sky-800 disabled:opacity-60 text-white py-3 text-sm font-bold shadow-sm hover:shadow-md transition-all active:scale-[0.99] cursor-pointer flex items-center justify-center gap-2"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/25 to-transparent group-hover/btn:translate-x-[320%] transition-transform duration-700 ease-out"
+                      />
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="relative z-10 w-4 h-4">
+                        <polyline points="20 6 9 17 4 12" />
+                      </svg>
+                      <span className="relative z-10">
+                        {busy
+                          ? 'Signing In…'
+                          : role === 'DOCTOR'
+                          ? 'Sign In to Doctor Portal'
+                          : role === 'ADMIN'
+                          ? 'Sign In to Admin Console'
+                          : 'Sign In to Patient Portal'}
+                      </span>
+                    </button>
 
-              {/* Bottom Info Callout */}
-              <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5 text-xs text-slate-600 text-center leading-relaxed">
-                <span className="font-bold text-slate-900">Already registered?</span> Sign in with the same mobile number to access your family profiles and medical records.
+                    {role === 'PATIENT' && (
+                      <p className="text-center text-xs text-slate-500 pt-1">
+                        New to ArogyaDisha?{' '}
+                        <button
+                          type="button"
+                          onClick={() => switchMode('register')}
+                          className="font-bold text-sky-700 hover:text-sky-900 hover:underline cursor-pointer"
+                        >
+                          Create a Patient Account
+                        </button>
+                      </p>
+                    )}
+                  </form>
+                )}
+
+                {/* Bottom Role-Aware Frosted Info Callout */}
+                <div className="bg-sky-50/75 border border-sky-200/70 rounded-2xl p-3.5 text-xs text-slate-600 text-center leading-relaxed">
+                  {role === 'DOCTOR' ? (
+                    <>
+                      <span className="font-bold text-slate-900">Need Doctor credentials?</span> Doctor accounts are created by the Platform Administrator. Contact Admin to obtain or reset your Doctor ID &amp; password.
+                    </>
+                  ) : role === 'ADMIN' ? (
+                    <>
+                      <span className="font-bold text-slate-900">Restricted Access:</span> Authorized administrators only. You can create and manage Doctor Login IDs &amp; passwords inside the Doctors panel.
+                    </>
+                  ) : (
+                    <>
+                      <span className="font-bold text-slate-900">Family care ready:</span> One patient login lets you add profiles for parents, spouse, and children under the same account.
+                    </>
+                  )}
+                </div>
               </div>
             </div>
           </div>
         </div>
       </main>
 
-      {/* Footer */}
-      <footer className="text-center text-xs text-slate-400 py-5 border-t border-slate-200/60 bg-white/50 w-full">
-        MediCore Solutions &middot; Secure Healthcare Authentication
+      {/* Frosted Glass Footer */}
+      <footer className="relative z-10 text-center text-xs text-slate-600 py-4 border-t border-white/85 bg-white/65 backdrop-blur-lg w-full">
+        <span className="font-semibold text-slate-800">ArogyaDisha</span> &middot; Secure Healthcare Authentication
       </footer>
     </div>
   );

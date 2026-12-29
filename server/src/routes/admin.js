@@ -1,8 +1,14 @@
 const express = require('express');
+const bcrypt = require('bcryptjs');
 const prisma = require('../db/prisma');
 const env = require('../config/env');
 const { requireAuth, requireRole, revokedSessionPrefix } = require('../middleware/auth');
-const { broadcastSlotChange, endConsultationRoom, broadcastPatientProfileChange } = require('../realtime/io');
+const {
+  broadcastSlotChange,
+  endConsultationRoom,
+  disconnectAccountConsultations,
+  broadcastPatientProfileChange,
+} = require('../realtime/io');
 const { audit } = require('../utils/audit');
 const { ApiError } = require('../utils/errors');
 const { reconcileCancelledRefund, cancellationResponse } = require('../utils/cancelledAppointmentRefund');
@@ -41,6 +47,18 @@ router.post('/specialities', async (req, res, next) => {
   }
 });
 
+function sanitizeDoctor(doctor) {
+  if (!doctor || !doctor.account) return doctor;
+  const { passwordHash, ...safeAccount } = doctor.account;
+  return {
+    ...doctor,
+    account: {
+      ...safeAccount,
+      hasPassword: Boolean(passwordHash),
+    },
+  };
+}
+
 // ---- Doctors ----
 router.get('/doctors', async (req, res, next) => {
   try {
@@ -48,7 +66,7 @@ router.get('/doctors', async (req, res, next) => {
       include: { speciality: true, account: true },
       orderBy: { name: 'asc' },
     });
-    res.json({ doctors });
+    res.json({ doctors: doctors.map(sanitizeDoctor) });
   } catch (err) {
     next(err);
   }
@@ -57,7 +75,21 @@ router.get('/doctors', async (req, res, next) => {
 router.post('/doctors', async (req, res, next) => {
   try {
     const {
-      mobile: rawMobile, name, specialityId, fee, clinicFee, rating, languages, experienceYrs, registrationNo, bio, photoUrl, city, state,
+      mobile: rawMobile,
+      loginId: rawLoginId,
+      password: rawPassword,
+      name,
+      specialityId,
+      fee,
+      clinicFee,
+      rating,
+      languages,
+      experienceYrs,
+      registrationNo,
+      bio,
+      photoUrl,
+      city,
+      state,
     } = req.body || {};
     if (!name || !String(name).trim() || !specialityId || fee === undefined || fee === '') {
       throw new ApiError(400, 'name, specialityId and fee are required', 'MISSING_FIELDS');
@@ -80,12 +112,35 @@ router.post('/doctors', async (req, res, next) => {
       throw new ApiError(400, 'A valid mobile number is required to register a doctor for login access', 'INVALID_MOBILE');
     }
 
+    const cleanLoginId = typeof rawLoginId === 'string' && rawLoginId.trim() ? rawLoginId.trim() : null;
+    if (cleanLoginId && (cleanLoginId.length < 3 || cleanLoginId.length > 50 || /\s/.test(cleanLoginId))) {
+      throw new ApiError(400, 'Doctor Login ID must be 3–50 characters with no spaces', 'INVALID_LOGIN_ID');
+    }
+
+    const hasPasswordInput = typeof rawPassword === 'string' && rawPassword.length > 0;
+    if (hasPasswordInput && rawPassword.length < 6) {
+      throw new ApiError(400, 'Doctor password must be at least 6 characters long', 'WEAK_PASSWORD');
+    }
+    const passwordHash = hasPasswordInput ? await bcrypt.hash(rawPassword, 10) : null;
+
     const mobile = normalizeMobile(rawMobile);
     if (env.reservedAdminMobile && mobile === env.reservedAdminMobile) {
       throw new ApiError(400, 'This number is reserved for the platform admin and cannot be onboarded as a doctor', 'RESERVED_ADMIN_MOBILE');
     }
+    if (cleanLoginId && cleanLoginId.toLowerCase() === String(env.adminLoginId || '8101421053').toLowerCase()) {
+      throw new ApiError(400, 'This Login ID is reserved for the platform admin', 'RESERVED_ADMIN_UID');
+    }
 
     const doctor = await prisma.$transaction(async (tx) => {
+      if (cleanLoginId) {
+        const conflict = await tx.account.findFirst({
+          where: { loginId: { equals: cleanLoginId, mode: 'insensitive' } },
+        });
+        if (conflict && conflict.mobile !== mobile) {
+          throw new ApiError(409, `Doctor Login ID "${cleanLoginId}" is already in use`, 'LOGIN_ID_TAKEN');
+        }
+      }
+
       let account = await tx.account.findUnique({ where: { mobile } });
       if (account) {
         const existingDoctor = await tx.doctor.findUnique({ where: { accountId: account.id } });
@@ -94,11 +149,24 @@ router.post('/doctors', async (req, res, next) => {
         }
         account = await tx.account.update({
           where: { id: account.id },
-          data: { role: 'DOCTOR' },
+          data: {
+            role: 'DOCTOR',
+            verified: true,
+            acceptedPolicyAt: account.acceptedPolicyAt || new Date(),
+            ...(cleanLoginId ? { loginId: cleanLoginId } : {}),
+            ...(passwordHash ? { passwordHash } : {}),
+          },
         });
       } else {
         account = await tx.account.create({
-          data: { mobile, role: 'DOCTOR', verified: false },
+          data: {
+            mobile,
+            loginId: cleanLoginId,
+            passwordHash,
+            role: 'DOCTOR',
+            verified: Boolean(passwordHash),
+            acceptedPolicyAt: passwordHash ? new Date() : null,
+          },
         });
       }
 
@@ -122,8 +190,77 @@ router.post('/doctors', async (req, res, next) => {
       });
     });
 
-    await audit(req.account.id, 'DOCTOR_ONBOARDED', { doctorId: doctor.id, mobile });
-    res.status(201).json({ doctor });
+    await audit(req.account.id, 'DOCTOR_ONBOARDED', { doctorId: doctor.id, mobile, loginId: cleanLoginId });
+    res.status(201).json({ doctor: sanitizeDoctor(doctor) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/doctors/:id/credentials', async (req, res, next) => {
+  try {
+    const { loginId: rawLoginId, password: rawPassword } = req.body || {};
+    const doctor = await prisma.doctor.findUnique({
+      where: { id: req.params.id },
+      include: { speciality: true, account: true },
+    });
+    if (!doctor || !doctor.accountId) {
+      throw new ApiError(404, 'Doctor account not found', 'NOT_FOUND');
+    }
+
+    const updates = {};
+    if (rawLoginId !== undefined) {
+      const cleanLoginId = typeof rawLoginId === 'string' && rawLoginId.trim() ? rawLoginId.trim() : null;
+      if (cleanLoginId && (cleanLoginId.length < 3 || cleanLoginId.length > 50 || /\s/.test(cleanLoginId))) {
+        throw new ApiError(400, 'Doctor Login ID must be 3–50 characters with no spaces', 'INVALID_LOGIN_ID');
+      }
+      if (cleanLoginId && cleanLoginId.toLowerCase() === String(env.adminLoginId || '8101421053').toLowerCase()) {
+        throw new ApiError(400, 'This Login ID is reserved for the platform admin', 'RESERVED_ADMIN_UID');
+      }
+      if (cleanLoginId) {
+        const conflict = await prisma.account.findFirst({
+          where: {
+            loginId: { equals: cleanLoginId, mode: 'insensitive' },
+            id: { not: doctor.accountId },
+          },
+        });
+        if (conflict) {
+          throw new ApiError(409, `Doctor Login ID "${cleanLoginId}" is already in use`, 'LOGIN_ID_TAKEN');
+        }
+      }
+      updates.loginId = cleanLoginId;
+    }
+
+    if (typeof rawPassword === 'string' && rawPassword.length > 0) {
+      if (rawPassword.length < 6) {
+        throw new ApiError(400, 'Password must be at least 6 characters long', 'WEAK_PASSWORD');
+      }
+      updates.passwordHash = await bcrypt.hash(rawPassword, 10);
+      updates.verified = true;
+      updates.acceptedPolicyAt = doctor.account?.acceptedPolicyAt || new Date();
+    }
+
+    if (Object.keys(updates).length === 0) {
+      throw new ApiError(400, 'Provide a Login ID or new Password to update', 'NOTHING_TO_UPDATE');
+    }
+
+    await prisma.account.update({
+      where: { id: doctor.accountId },
+      data: updates,
+    });
+
+    const refreshed = await prisma.doctor.findUnique({
+      where: { id: doctor.id },
+      include: { speciality: true, account: true },
+    });
+
+    await audit(req.account.id, 'DOCTOR_CREDENTIALS_UPDATED', {
+      doctorId: doctor.id,
+      loginIdUpdated: updates.loginId !== undefined,
+      passwordUpdated: Boolean(updates.passwordHash),
+    });
+
+    res.json({ doctor: sanitizeDoctor(refreshed) });
   } catch (err) {
     next(err);
   }
@@ -171,8 +308,14 @@ router.put('/doctors/:id', async (req, res, next) => {
       data,
       include: { speciality: true, account: true },
     });
+    if (data.active === false && doctor.accountId) {
+      disconnectAccountConsultations(
+        doctor.accountId,
+        'This consultation ended because the doctor account is no longer active.'
+      );
+    }
     await audit(req.account.id, 'DOCTOR_UPDATED', { doctorId: doctor.id });
-    res.json({ doctor });
+    res.json({ doctor: sanitizeDoctor(doctor) });
   } catch (err) {
     next(err);
   }
@@ -252,6 +395,13 @@ router.delete('/doctors/:id', async (req, res, next) => {
         }
       }
     });
+
+    if (doctor.accountId) {
+      disconnectAccountConsultations(
+        doctor.accountId,
+        'This consultation was cancelled because the doctor profile was removed.'
+      );
+    }
 
     await audit(req.account.id, 'DOCTOR_DELETED', {
       doctorId: doctor.id,

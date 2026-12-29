@@ -23,10 +23,38 @@ function createApp() {
   const app = express();
   app.set('trust proxy', 1);
 
+  function isAllowedOrigin(origin, ownOrigin) {
+    if (!origin || origin === ownOrigin || env.clientOrigins.includes(origin)) return true;
+    // Allow apex <-> www counterparts of configured client origins (e.g. arogyadisha.com <-> www.arogyadisha.com)
+    try {
+      const incoming = new URL(origin);
+      const altHost = incoming.hostname.startsWith('www.')
+        ? incoming.hostname.slice(4)
+        : `www.${incoming.hostname}`;
+      const altOrigin = `${incoming.protocol}//${altHost}${incoming.port ? `:${incoming.port}` : ''}`;
+      if (env.clientOrigins.includes(altOrigin)) return true;
+      // In development, allow localhost, 127.0.0.1, and local private-LAN origins (testing from phone)
+      if (env.nodeEnv !== 'production') {
+        if (
+          incoming.hostname === 'localhost' ||
+          incoming.hostname === '127.0.0.1' ||
+          /^192\.168\.\d{1,3}\.\d{1,3}$/.test(incoming.hostname) ||
+          /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(incoming.hostname) ||
+          /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(incoming.hostname)
+        ) {
+          return true;
+        }
+      }
+    } catch {
+      // ignore invalid URL
+    }
+    return false;
+  }
+
   app.use((req, res, next) => cors({
     origin(origin, callback) {
       const ownOrigin = `${req.protocol}://${req.get('host')}`;
-      if (!origin || origin === ownOrigin || env.clientOrigins.includes(origin)) {
+      if (isAllowedOrigin(origin, ownOrigin)) {
         return callback(null, Boolean(origin));
       }
       const error = new Error('This browser origin is not allowed');

@@ -106,7 +106,7 @@ export default function CapsuleSplash() {
         <motion.div
           role="status"
           aria-live="polite"
-          aria-label="Loading MediCore Solutions"
+          aria-label="Loading ArogyaDisha"
           initial={{ opacity: 1 }}
           exit={{ opacity: 0, scale: reduced ? 1 : 1.03 }}
           transition={{ duration: 0.42, ease: 'easeInOut' }}
@@ -330,7 +330,7 @@ export default function CapsuleSplash() {
               </div>
               <div className="flex items-center justify-between px-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                 <span>{broken ? 'Ready' : 'Preparing care portal'}</span>
-                <span className="text-teal-700">MediCore</span>
+                <span className="text-teal-700">ArogyaDisha</span>
               </div>
             </div>
           </div>

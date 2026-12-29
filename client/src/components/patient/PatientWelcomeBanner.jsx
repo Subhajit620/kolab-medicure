@@ -22,17 +22,17 @@ function getGreeting() {
 
 const ROLE_COPY = {
   PATIENT: {
-    badge: 'MediCore Care Portal',
+    badge: 'ArogyaDisha Care Portal',
     subtitle: 'Welcome back to your family health portal. Your appointments, vitals, and report library are ready.',
     fallbackName: 'there',
   },
   DOCTOR: {
-    badge: 'MediCore Clinician Desk',
+    badge: 'ArogyaDisha Clinician Desk',
     subtitle: 'Welcome back to your clinician workspace. Your schedule, patient charts, and digital Rx desk are ready.',
     fallbackName: 'Doctor',
   },
   ADMIN: {
-    badge: 'MediCore Admin Console',
+    badge: 'ArogyaDisha Admin Console',
     subtitle: 'Welcome back to the operations console. Doctors, slots, appointments, and support tickets are ready.',
     fallbackName: 'Admin',
   },

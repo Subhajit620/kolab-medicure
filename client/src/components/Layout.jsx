@@ -146,7 +146,7 @@ export default function Layout() {
         <div className="max-w-[1600px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-center sm:text-left text-xs text-slate-400">
           <div className="flex items-center gap-2">
             <span className="h-2 w-2 rounded-full bg-emerald-500" />
-            <span className="font-semibold text-slate-600">MediCore Solutions</span>
+            <span className="font-semibold text-slate-600">ArogyaDisha</span>
             <span>&middot;</span>
             <span>{roleBadge.label}</span>
           </div>

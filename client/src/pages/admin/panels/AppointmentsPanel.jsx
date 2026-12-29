@@ -95,8 +95,9 @@ export default function AppointmentsPanel() {
     }
   };
 
-  const copyPatientLink = (a) => {
-    const url = `${window.location.origin}/consultation/${a.id}`;
+  const copyRoleLink = (a, targetRole = 'PATIENT') => {
+    const suffix = targetRole === 'DOCTOR' ? '?role=DOCTOR' : '';
+    const url = `${window.location.origin}/consultation/${a.id}${suffix}`;
     if (navigator.clipboard && window.isSecureContext) {
       navigator.clipboard.writeText(url);
     } else {
@@ -109,7 +110,8 @@ export default function AppointmentsPanel() {
       document.execCommand('copy');
       document.body.removeChild(ta);
     }
-    toast.success(`Joining link copied for ${a.patient?.name || 'Patient'}!`);
+    const label = targetRole === 'DOCTOR' ? a.doctor?.name || 'Doctor' : a.patient?.name || 'Patient';
+    toast.success(`${targetRole === 'DOCTOR' ? 'Doctor' : 'Patient'} joining link copied for ${label}!`);
   };
 
   return (
@@ -152,23 +154,34 @@ export default function AppointmentsPanel() {
             </div>
 
             <div className="flex items-center gap-2 sm:shrink-0 flex-wrap sm:justify-end">
-              {a.mode === 'VIDEO' && a.status === 'CONFIRMED' && (
-                <button
-                  type="button"
-                  onClick={() => copyPatientLink(a)}
-                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-xs font-bold transition-colors cursor-pointer flex items-center gap-1"
-                  title="Copy Patient Video Joining Link"
-                >
-                  <span>📋</span>
-                  <span>Copy Joining Link</span>
-                </button>
+              {a.mode === 'VIDEO' && a.status === 'CONFIRMED' && Date.now() <= new Date(a.slot?.start || a.createdAt).getTime() + 120 * 60 * 1000 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => copyRoleLink(a, 'PATIENT')}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-xs font-bold transition-colors cursor-pointer flex items-center gap-1"
+                    title="Copy Patient Video Joining Link"
+                  >
+                    <span>📋</span>
+                    <span>Patient Link</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => copyRoleLink(a, 'DOCTOR')}
+                    className="px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs font-bold transition-colors cursor-pointer flex items-center gap-1"
+                    title="Copy Doctor Video Joining Link"
+                  >
+                    <span>🩺</span>
+                    <span>Doctor Link</span>
+                  </button>
+                </>
               )}
 
               {a.prescription && (
                 <button
                   type="button"
                   onClick={() => setSelectedPrescription(a)}
-                  className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-300 text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 shadow-2xs"
+                  className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-300 text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 shadow-sm"
                   title="View / Print Digital Prescription Slip"
                 >
                   <span>℞</span>

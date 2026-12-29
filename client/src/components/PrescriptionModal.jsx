@@ -141,16 +141,22 @@ export default function PrescriptionModal({ isOpen, onClose, appointment, patien
             {/* 1. Clinic Letterhead */}
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b-2 border-slate-900 pb-5">
               <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-lg sm:text-2xl font-black font-display tracking-tight text-slate-900">
-                    <span className="text-emerald-600">MEDICORE</span> SOLUTIONS
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <img
+                    src="/arogyadisha-mark.png"
+                    alt="ArogyaDisha"
+                    className="h-8 w-8 sm:h-9 sm:w-9 object-contain shrink-0"
+                  />
+                  <span className="text-lg sm:text-2xl font-black font-display tracking-tight">
+                    <span className="text-[#0056B3]">Arogya</span>
+                    <span className="text-[#BE0909]">Disha</span>
                   </span>
                   <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-extrabold uppercase tracking-wide border border-emerald-200 shrink-0">
                     Verified Digital Rx
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-500 font-medium">
-                  Apex Clinical Teleconsultation &amp; Healthcare Network
+                <p className="text-[11px] text-[#119428] font-semibold">
+                  Digital Healthcare Platform for the Nation
                 </p>
                 <p className="text-[10.5px] text-slate-400">
                   Compliance: Telemedicine Practice Guidelines (NMC / BoG) &middot; Reg: #TM-GOV-2026
@@ -228,7 +234,7 @@ export default function PrescriptionModal({ isOpen, onClose, appointment, patien
                   No specific medications prescribed. Follow general clinical advice below.
                 </div>
               ) : (
-                <div className="border border-slate-200 rounded-2xl overflow-x-auto shadow-xs">
+                <div className="border border-slate-200 rounded-2xl overflow-x-auto shadow-sm">
                   <table className="w-full min-w-[560px] print:min-w-0 text-left text-xs border-collapse">
                     <thead className="bg-slate-50 text-slate-600 font-bold uppercase text-[10px] tracking-wider border-b border-slate-200">
                       <tr>

@@ -25,7 +25,7 @@ function downloadConsultsCsv(consults, label) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `medicore-consults-${label}.csv`;
+  link.download = `arogyadisha-consults-${label}.csv`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

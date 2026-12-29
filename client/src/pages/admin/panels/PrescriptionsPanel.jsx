@@ -164,7 +164,7 @@ export default function PrescriptionsPanel() {
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.2, delay: idx * 0.03 }}
-                className="p-4 rounded-2xl bg-white border border-slate-200 hover:border-emerald-400 transition-all shadow-2xs space-y-3"
+                className="p-4 rounded-2xl bg-white border border-slate-200 hover:border-emerald-400 transition-all shadow-sm space-y-3"
               >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
                   <div>

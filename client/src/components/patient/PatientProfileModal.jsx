@@ -106,7 +106,7 @@ export default function PatientProfileModal({ open, onClose }) {
 
             {/* Blood Group Badge */}
             <div className="self-start shrink-0">
-              <div className="px-3 py-1.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-black text-xs font-mono shadow-2xs">
+              <div className="px-3 py-1.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-black text-xs font-mono shadow-sm">
                 🩸 {extraData.bloodGroup || 'Not set'}
               </div>
             </div>
@@ -174,7 +174,7 @@ export default function PatientProfileModal({ open, onClose }) {
                     }}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                       p.id === activePatient?.id
-                        ? 'bg-emerald-600 text-white shadow-2xs'
+                        ? 'bg-emerald-600 text-white shadow-sm'
                         : 'bg-slate-100 text-slate-700 hover:bg-emerald-50 hover:text-emerald-700'
                     }`}
                   >

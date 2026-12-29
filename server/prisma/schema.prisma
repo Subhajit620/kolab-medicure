@@ -49,11 +49,13 @@ enum PaymentStatus {
   REFUNDED
 }
 
-// One account (identified by mobile number) owns many patient profiles.
+// One account (identified by mobile number or custom loginId) owns many patient profiles.
 // Same table/login path serves patients, doctors and admins - `role` distinguishes them.
 model Account {
   id               String       @id @default(uuid())
   mobile           String       @unique
+  loginId          String?      @unique
+  passwordHash     String?
   role             Role         @default(PATIENT)
   verified         Boolean      @default(false)
   acceptedPolicyAt DateTime?
