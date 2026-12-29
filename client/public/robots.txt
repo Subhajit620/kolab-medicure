@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Allow: /login
+Disallow: /patient/
+Disallow: /doctor/
+Disallow: /admin
+Disallow: /consultation/
+Disallow: /home
+Disallow: /api/
+
+Sitemap: https://arogyadisha.com/sitemap.xml

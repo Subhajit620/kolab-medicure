@@ -1,0 +1,27 @@
+{
+  "name": "ArogyaDisha — Digital Healthcare Platform",
+  "short_name": "ArogyaDisha",
+  "description": "Discover verified specialist doctors, book online video or in-clinic consultations, get signed digital prescriptions, and manage family health records.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#E4F3FE",
+  "theme_color": "#0284c7",
+  "lang": "en-IN",
+  "categories": ["medical", "health", "lifestyle"],
+  "icons": [
+    {
+      "src": "/arogyadisha-mark.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

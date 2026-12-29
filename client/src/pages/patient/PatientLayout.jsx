@@ -25,7 +25,6 @@ const GROUPS = [
     links: [
       { to: '/patient/doctors', label: 'Find a doctor', desc: 'Browse specialists & fees', icon: 'stethoscope' },
       { to: '/patient/post-query', label: 'Symptom triage', desc: 'Match symptoms to a doctor', icon: 'triage' },
-      { to: '/patient/support', label: 'Help & support', desc: 'Raise or track a ticket', icon: 'support' },
     ],
   },
   {

@@ -326,7 +326,7 @@ const ECOSYSTEM_FEATURES = [
     group: 'care',
     title: 'Patient Assistance & Support',
     desc: 'Access help with appointments, service discovery, account-related queries and healthcare coordination.',
-    path: '/patient/support',
+    path: '/patient/messages',
     live: true,
   },
   {
@@ -718,6 +718,42 @@ export default function LandingPage() {
       mounted = false;
     };
   }, [activeSpecId, doctorSearch, availableOnly]);
+
+  // Publish live verified Physician directory structured data (JSON-LD) for search engines
+  useEffect(() => {
+    const scriptId = 'arogyadisha-doctors-jsonld';
+    const existing = document.getElementById(scriptId);
+    if (!doctors || doctors.length === 0) {
+      existing?.remove();
+      return undefined;
+    }
+    const schema = {
+      '@context': 'https://schema.org',
+      '@type': 'ItemList',
+      name: 'Verified Specialist Doctors on ArogyaDisha',
+      itemListElement: doctors.slice(0, 20).map((doc, idx) => ({
+        '@type': 'ListItem',
+        position: idx + 1,
+        item: {
+          '@type': 'Physician',
+          name: doc.name,
+          medicalSpecialty: doc.speciality?.name || doc.speciality || 'General Medicine',
+          url: 'https://arogyadisha.com/#doctors-directory',
+          ...(doc.fee ? { priceRange: `₹${Number(doc.fee).toFixed(0)}` } : {}),
+          ...(Array.isArray(doc.languages) && doc.languages.length ? { knowsLanguage: doc.languages } : {}),
+          ...(doc.city ? { address: { '@type': 'PostalAddress', addressLocality: doc.city, addressCountry: 'IN' } } : {}),
+        },
+      })),
+    };
+    const script = existing || document.createElement('script');
+    script.id = scriptId;
+    script.type = 'application/ld+json';
+    script.textContent = JSON.stringify(schema);
+    if (!existing) document.head.appendChild(script);
+    return () => {
+      document.getElementById(scriptId)?.remove();
+    };
+  }, [doctors]);
 
   const filteredDoctors = useMemo(() => {
     const cityQ = cityFilter.trim().toLowerCase();
@@ -1271,6 +1307,7 @@ export default function LandingPage() {
         </AnimatePresence>
       </header>
 
+      <main id="main-content">
       {/* 2. HERO SECTION — EXECUTIVE SKY-BLUE FROSTED GLASSBAR + 8s AUTO-SLIDING BANNER */}
       <section className="relative z-10 border-b border-white/80 overflow-hidden">
         {/* Auto-Changing Low-Opacity Full-Bleed Hero Background Images (Synced Every 8s) */}
@@ -1407,6 +1444,8 @@ export default function LandingPage() {
                       <img
                         src={activeHeroSlide.image}
                         alt={activeHeroSlide.alt}
+                        fetchPriority={heroSlide === 0 ? 'high' : 'auto'}
+                        decoding="async"
                         className="w-full h-full object-cover object-center"
                       />
                       {/* Subtle bottom scrim for clean frosted glass caption legibility */}
@@ -2436,6 +2475,7 @@ export default function LandingPage() {
           </div>
         </div>
       </section>
+      </main>
 
       {/* 9. EXECUTIVE SKY-GLASS 5-COLUMN FOOTER */}
       <footer className="relative z-10 overflow-hidden bg-gradient-to-b from-slate-950 via-[#071526] to-[#040B16] text-slate-300 pt-10 sm:pt-16 pb-7 sm:pb-10 px-3.5 sm:px-6 lg:px-8 border-t border-sky-400/20">
@@ -2643,9 +2683,9 @@ export default function LandingPage() {
                   </button>
                 </li>
                 <li>
-                  <button type="button" onClick={() => goToPatientRoute('/patient/support')} className="block w-full text-left leading-snug py-0.5 hover:text-sky-300 transition-colors cursor-pointer">
+                  <a href="mailto:connect@arogyadisha.com" className="block w-full text-left leading-snug py-0.5 hover:text-sky-300 transition-colors">
                     Help &amp; Support
-                  </button>
+                  </a>
                 </li>
               </ul>
             </div>

@@ -232,7 +232,7 @@ export default function DoctorsPanel({ onMetricsSync }) {
   );
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 sm:space-y-5 min-w-0">
       {/* Credentials Created / Updated Banner */}
       <AnimatePresence>
         {createdCredentials && (
@@ -240,16 +240,16 @@ export default function DoctorsPanel({ onMetricsSync }) {
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
-            className="rounded-2xl bg-gradient-to-r from-slate-900 via-slate-800 to-teal-950 text-white p-5 shadow-elevated border border-teal-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+            className="rounded-2xl bg-gradient-to-r from-slate-900 via-slate-800 to-teal-950 text-white p-4 sm:p-5 shadow-elevated border border-teal-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 sm:gap-4"
           >
             <div className="space-y-1.5 min-w-0">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 border border-emerald-400/35 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
                 Doctor Login Credentials Ready
               </span>
-              <h3 className="text-base font-display font-bold text-white truncate">
+              <h3 className="text-sm sm:text-base font-display font-bold text-white truncate">
                 {createdCredentials.name}
               </h3>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-200">
+              <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs text-slate-200 break-all">
                 {createdCredentials.loginId && (
                   <span>
                     Doctor ID: <strong className="font-mono text-teal-200">{createdCredentials.loginId}</strong>
@@ -263,18 +263,18 @@ export default function DoctorsPanel({ onMetricsSync }) {
                 </span>
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0 w-full sm:w-auto">
               <button
                 type="button"
                 onClick={() => copyCredentials(createdCredentials)}
-                className="rounded-xl bg-teal-600 hover:bg-teal-500 px-3.5 py-2 text-xs font-bold text-white cursor-pointer"
+                className="rounded-xl bg-teal-600 hover:bg-teal-500 px-3.5 py-2 text-xs font-bold text-white cursor-pointer text-center"
               >
                 Copy Credentials
               </button>
               <button
                 type="button"
                 onClick={() => setCreatedCredentials(null)}
-                className="rounded-xl bg-white/10 hover:bg-white/20 px-3 py-2 text-xs font-semibold text-slate-200 cursor-pointer"
+                className="rounded-xl bg-white/10 hover:bg-white/20 px-3 py-2 text-xs font-semibold text-slate-200 cursor-pointer text-center"
               >
                 Dismiss
               </button>
@@ -283,31 +283,31 @@ export default function DoctorsPanel({ onMetricsSync }) {
         )}
       </AnimatePresence>
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 sm:gap-6 items-start">
         {/* Left Column: Onboard Doctor Form */}
-        <div className="min-w-0 card space-y-4">
+        <div className="min-w-0 card !p-4 sm:!p-6 space-y-4">
           <div className="border-b border-slate-100 pb-3">
-            <h2 className="text-lg font-bold text-slate-900">Onboard a Doctor</h2>
+            <h2 className="text-base sm:text-lg font-bold text-slate-900">Onboard a Doctor</h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Create the doctor&apos;s Login ID and Password here. Doctors sign in using these credentials.
             </p>
           </div>
 
           {/* Quick Add Speciality */}
-          <div className="flex flex-col sm:flex-row gap-2">
+          <div className="flex flex-col min-[400px]:flex-row gap-2">
             <input
               className="input min-w-0 flex-1 text-sm"
               placeholder="New speciality name"
               value={newSpeciality}
               onChange={(e) => setNewSpeciality(e.target.value)}
             />
-            <button className="btn-secondary shrink-0 text-sm" onClick={addSpeciality} type="button">
+            <button className="btn-secondary shrink-0 text-xs sm:text-sm justify-center" onClick={addSpeciality} type="button">
               Add speciality
             </button>
           </div>
 
           {error && (
-            <div className="text-sm text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5 font-medium">
+            <div className="text-xs sm:text-sm text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5 font-medium break-words">
               {error}
             </div>
           )}
@@ -325,12 +325,12 @@ export default function DoctorsPanel({ onMetricsSync }) {
             </div>
 
             {/* Doctor Login Credentials Box */}
-            <div className="rounded-xl border border-teal-200/80 bg-teal-50/45 p-3.5 space-y-3">
+            <div className="rounded-xl border border-teal-200/80 bg-teal-50/45 p-3 sm:p-3.5 space-y-3">
               <div className="text-[11px] font-bold uppercase tracking-wider text-teal-800">
                 Doctor Login Credentials
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
+                <div className="min-w-0">
                   <label className="label">Doctor Login ID (Optional)</label>
                   <input
                     className="input font-mono"
@@ -339,7 +339,7 @@ export default function DoctorsPanel({ onMetricsSync }) {
                     onChange={(e) => setForm({ ...form, loginId: e.target.value.replace(/\s+/g, '') })}
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="label">Mobile Number *</label>
                   <input
                     className="input font-mono"
@@ -352,7 +352,7 @@ export default function DoctorsPanel({ onMetricsSync }) {
               </div>
 
               <div>
-                <div className="flex items-center justify-between mb-1">
+                <div className="flex items-center justify-between gap-2 mb-1">
                   <label className="label !mb-0">Login Password *</label>
                   <button
                     type="button"
@@ -360,7 +360,7 @@ export default function DoctorsPanel({ onMetricsSync }) {
                       setForm((prev) => ({ ...prev, password: generateStrongPassword() }));
                       setShowPassword(true);
                     }}
-                    className="text-[11px] font-semibold text-teal-700 hover:underline cursor-pointer"
+                    className="text-[11px] font-semibold text-teal-700 hover:underline cursor-pointer shrink-0"
                   >
                     Generate password
                   </button>
@@ -406,8 +406,8 @@ export default function DoctorsPanel({ onMetricsSync }) {
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
+            <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-3">
+              <div className="min-w-0">
                 <label className="label">Video Fee (₹) *</label>
                 <input
                   className="input"
@@ -418,7 +418,7 @@ export default function DoctorsPanel({ onMetricsSync }) {
                   onChange={(e) => setForm({ ...form, fee: e.target.value })}
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="label">Clinic Fee (₹)</label>
                 <input
                   className="input"
@@ -430,8 +430,8 @@ export default function DoctorsPanel({ onMetricsSync }) {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
+            <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-3">
+              <div className="min-w-0">
                 <label className="label">Experience (yrs)</label>
                 <input
                   className="input"
@@ -441,7 +441,7 @@ export default function DoctorsPanel({ onMetricsSync }) {
                   onChange={(e) => setForm({ ...form, experienceYrs: e.target.value })}
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="label">Reg. Number</label>
                 <input
                   className="input"
@@ -462,113 +462,157 @@ export default function DoctorsPanel({ onMetricsSync }) {
               />
             </div>
 
-            <button type="submit" className="btn-primary w-full py-3 text-sm font-bold shadow-sm" disabled={busy}>
+            <button type="submit" className="btn-primary w-full py-3 text-xs sm:text-sm font-bold shadow-sm justify-center" disabled={busy}>
               {busy ? 'Creating Doctor & Credentials…' : 'Register & Create Doctor Credentials'}
             </button>
           </form>
         </div>
 
-        {/* Right Column: Doctor List & Credential Management */}
-        <div className="min-w-0 card space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+        {/* Right Column: Registered Doctors Card & Credential Management */}
+        <div className="min-w-0 card !p-4 sm:!p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 pb-3 border-b border-slate-100">
             <div className="min-w-0">
-              <h2 className="text-lg font-bold text-slate-900">Registered Doctors ({doctors.length})</h2>
-              <p className="text-xs text-slate-500">Manage doctor login IDs, passwords, and active status</p>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base sm:text-lg font-bold text-slate-900 truncate">
+                  Registered Doctors
+                </h2>
+                <span className="rounded-full bg-teal-50 border border-teal-200/80 px-2 py-0.5 text-[11px] font-bold text-teal-800 tabular-nums shrink-0">
+                  {filteredDoctors.length}{search.trim() ? ` / ${doctors.length}` : ''}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Manage doctor login IDs, passwords, and active status
+              </p>
             </div>
-            <input
-              type="text"
-              className="input text-xs !py-1.5 w-full sm:w-48 shrink-0"
-              placeholder="Search name, ID, phone..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+            <div className="relative w-full sm:w-52 shrink-0">
+              <input
+                type="text"
+                className="input text-xs !py-2 !pr-8 w-full"
+                placeholder="Search name, ID, phone..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 text-xs font-bold cursor-pointer"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="space-y-3 max-h-[42rem] overflow-y-auto pr-1">
+          <div className="grid grid-cols-2 xl:grid-cols-1 gap-2.5 sm:gap-3 xl:max-h-[42rem] xl:overflow-y-auto xl:pr-1">
             {filteredDoctors.length === 0 ? (
-              <div className="text-center py-10 text-slate-400 text-sm">No doctors found.</div>
+              <div className="col-span-2 xl:col-span-1 text-center py-10 text-slate-400 text-sm rounded-xl border border-dashed border-slate-200 bg-slate-50/50">
+                No doctors found.
+              </div>
             ) : (
-              filteredDoctors.map((d) => (
-                <div
-                  key={d.id}
-                  className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/80 hover:border-teal-300 transition-all space-y-3"
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
-                    <div className="space-y-1 min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-bold text-slate-900 text-sm sm:text-[15px] break-words">
+              filteredDoctors.map((d) => {
+                const initials = (d.name || 'DR')
+                  .replace(/^Dr\.?\s*/i, '')
+                  .trim()
+                  .split(/\s+/)
+                  .slice(0, 2)
+                  .map((p) => p[0]?.toUpperCase() || '')
+                  .join('') || 'DR';
+
+                return (
+                  <div
+                    key={d.id}
+                    className="min-w-0 p-2.5 sm:p-4 rounded-xl bg-slate-50/75 border border-slate-200/85 hover:border-teal-300 hover:bg-white transition-all flex flex-col justify-between gap-2.5 sm:gap-3"
+                  >
+                    <div className="flex flex-col sm:flex-row items-start gap-2 sm:gap-3 min-w-0">
+                      <div className="flex items-center gap-2 w-full sm:w-auto min-w-0">
+                        <span className="flex h-8 w-8 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-lg sm:rounded-xl bg-teal-50 border border-teal-200/80 text-[11px] sm:text-xs font-bold text-teal-800">
+                          {initials}
+                        </span>
+                        <span className="sm:hidden font-bold text-slate-900 text-xs leading-snug line-clamp-2 break-words min-w-0 flex-1">
                           {d.name}
                         </span>
-                        <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
-                            d.active ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
-                          }`}
-                        >
-                          {d.active ? 'Active' : 'Inactive'}
-                        </span>
-                        <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
-                            d.account?.hasPassword
-                              ? 'bg-teal-50 text-teal-800 border border-teal-200'
-                              : 'bg-amber-50 text-amber-800 border border-amber-200'
-                          }`}
-                        >
-                          {d.account?.hasPassword ? 'Password Set' : 'No Password'}
-                        </span>
                       </div>
 
-                      <div className="text-xs text-slate-600 flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-teal-700">{d.speciality?.name || 'General'}</span>
-                        <span>&middot;</span>
-                        <span>{d.experienceYrs || 0} yrs exp</span>
-                        <span>&middot;</span>
-                        <span className="font-bold text-slate-800">₹{Number(d.fee).toFixed(0)}</span>
-                      </div>
-
-                      <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 pt-0.5">
-                        {d.account?.loginId && (
-                          <span className="rounded bg-white border border-slate-200 px-2 py-0.5 font-mono text-[11px] font-semibold text-teal-800">
-                            ID: {d.account.loginId}
+                      <div className="space-y-1 sm:space-y-1.5 min-w-0 w-full flex-1">
+                        <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
+                          <span className="hidden sm:inline font-bold text-slate-900 text-[15px] leading-snug break-words">
+                            {d.name}
                           </span>
-                        )}
-                        <span className="font-mono text-slate-700">{d.account?.mobile || 'No mobile linked'}</span>
+                          <span
+                            className={`text-[9.5px] sm:text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded-full shrink-0 ${
+                              d.active ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                            }`}
+                          >
+                            {d.active ? 'Active' : 'Inactive'}
+                          </span>
+                          <span
+                            className={`text-[9.5px] sm:text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded-full shrink-0 ${
+                              d.account?.hasPassword
+                                ? 'bg-teal-50 text-teal-800 border border-teal-200'
+                                : 'bg-amber-50 text-amber-800 border border-amber-200'
+                            }`}
+                          >
+                            {d.account?.hasPassword ? 'Pwd Set' : 'No Pwd'}
+                          </span>
+                        </div>
+
+                        <div className="text-[11px] sm:text-xs text-slate-600 flex flex-wrap items-center gap-x-1.5 sm:gap-x-2 gap-y-0.5">
+                          <span className="font-semibold text-teal-700 truncate max-w-full">{d.speciality?.name || 'General'}</span>
+                          <span className="text-slate-300">&middot;</span>
+                          <span className="whitespace-nowrap">{d.experienceYrs || 0}y</span>
+                          <span className="text-slate-300">&middot;</span>
+                          <span className="font-bold text-slate-800 tabular-nums whitespace-nowrap">₹{Number(d.fee || 0).toFixed(0)}</span>
+                        </div>
+
+                        <div className="text-[10.5px] sm:text-xs text-slate-500 flex flex-wrap items-center gap-1 sm:gap-1.5 pt-0.5">
+                          {d.account?.loginId && (
+                            <span className="rounded-md bg-white border border-slate-200 px-1.5 sm:px-2 py-0.5 font-mono text-[10px] sm:text-[11px] font-semibold text-teal-800 truncate max-w-full">
+                              ID: {d.account.loginId}
+                            </span>
+                          )}
+                          <span className="font-mono text-[10px] sm:text-xs text-slate-700 truncate max-w-full">
+                            {d.account?.mobile || 'No mobile'}
+                          </span>
+                        </div>
                       </div>
                     </div>
+
+                    <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center sm:justify-end gap-1.5 sm:gap-2 pt-2 border-t border-slate-200/75">
+                      <button
+                        type="button"
+                        onClick={() => openCredentialsModal(d)}
+                        className="col-span-2 sm:col-span-1 text-[10.5px] sm:text-xs font-semibold px-2 sm:px-3 py-1.5 rounded-lg bg-white border border-teal-200 text-teal-800 hover:bg-teal-50 transition-colors cursor-pointer text-center truncate"
+                      >
+                        Set ID / Password
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => toggleStatus(d)}
+                        disabled={togglingId === d.id || deletingId === d.id}
+                        className={`text-[10px] sm:text-xs font-semibold px-1.5 sm:px-3 py-1.5 rounded-lg border transition-colors cursor-pointer text-center truncate ${
+                          d.active
+                            ? 'bg-white border-rose-200 text-rose-700 hover:bg-rose-50'
+                            : 'bg-teal-700 text-white border-teal-700 hover:bg-teal-800'
+                        }`}
+                      >
+                        {togglingId === d.id ? '…' : d.active ? 'Deactivate' : 'Activate'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => deleteDoctor(d)}
+                        disabled={deletingId === d.id || togglingId === d.id}
+                        className="text-[10px] sm:text-xs font-semibold px-1.5 sm:px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-600 bg-rose-50/50 hover:bg-rose-100/80 transition-colors cursor-pointer text-center truncate"
+                      >
+                        {deletingId === d.id ? '…' : 'Delete'}
+                      </button>
+                    </div>
                   </div>
-
-                  <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-200/70">
-                    <button
-                      type="button"
-                      onClick={() => openCredentialsModal(d)}
-                      className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-white border border-teal-200 text-teal-800 hover:bg-teal-50 transition-colors cursor-pointer"
-                    >
-                      Set ID / Password
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => toggleStatus(d)}
-                      disabled={togglingId === d.id || deletingId === d.id}
-                      className={`text-xs font-semibold px-3 py-1.5 rounded-lg border transition-colors cursor-pointer ${
-                        d.active
-                          ? 'bg-white border-rose-200 text-rose-700 hover:bg-rose-50'
-                          : 'bg-teal-700 text-white border-teal-700 hover:bg-teal-800'
-                      }`}
-                    >
-                      {togglingId === d.id ? 'Updating…' : d.active ? 'Deactivate' : 'Activate'}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => deleteDoctor(d)}
-                      disabled={deletingId === d.id || togglingId === d.id}
-                      className="text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-600 bg-rose-50/50 hover:bg-rose-100/80 transition-colors cursor-pointer"
-                    >
-                      {deletingId === d.id ? 'Deleting…' : 'Delete'}
-                    </button>
-                  </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
@@ -589,7 +633,7 @@ export default function DoctorsPanel({ onMetricsSync }) {
               initial={{ opacity: 0, scale: 0.96, y: 8 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 8 }}
-              className="relative z-10 w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-2xl p-5 sm:p-6 space-y-4 my-auto"
+              className="relative z-10 w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl bg-white border border-slate-200 shadow-2xl p-4 sm:p-6 space-y-4 my-auto"
             >
               <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
                 <div className="min-w-0">
@@ -621,7 +665,7 @@ export default function DoctorsPanel({ onMetricsSync }) {
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between mb-1">
+                  <div className="flex items-center justify-between gap-2 mb-1">
                     <label className="label !mb-0">New Password</label>
                     <button
                       type="button"
@@ -629,7 +673,7 @@ export default function DoctorsPanel({ onMetricsSync }) {
                         setCredForm((prev) => ({ ...prev, password: generateStrongPassword() }));
                         setShowCredPassword(true);
                       }}
-                      className="text-[11px] font-semibold text-teal-700 hover:underline cursor-pointer"
+                      className="text-[11px] font-semibold text-teal-700 hover:underline cursor-pointer shrink-0"
                     >
                       Generate
                     </button>
@@ -652,15 +696,15 @@ export default function DoctorsPanel({ onMetricsSync }) {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 pt-2 border-t border-slate-100">
                   <button
                     type="button"
                     onClick={() => setCredModalDoctor(null)}
-                    className="btn-secondary !py-2 !px-4 text-xs"
+                    className="btn-secondary !py-2 !px-4 text-xs justify-center"
                   >
                     Cancel
                   </button>
-                  <button type="submit" disabled={savingCred} className="btn-primary !py-2 !px-5 text-xs">
+                  <button type="submit" disabled={savingCred} className="btn-primary !py-2 !px-5 text-xs justify-center">
                     {savingCred ? 'Saving…' : 'Save Credentials'}
                   </button>
                 </div>

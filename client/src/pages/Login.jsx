@@ -90,7 +90,7 @@ const ROLE_CONFIG = {
       {
         step: '03',
         title: 'Oversee Operations',
-        desc: 'Monitor appointments, payments, promo codes, support tickets, and platform rules.',
+        desc: 'Monitor appointments, payments, promo codes, and clinical operations.',
       },
     ],
   },

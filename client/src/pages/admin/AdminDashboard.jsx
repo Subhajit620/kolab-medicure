@@ -12,8 +12,6 @@ import AppointmentsPanel from './panels/AppointmentsPanel';
 import PrescriptionsPanel from './panels/PrescriptionsPanel';
 import PaymentsPanel from './panels/PaymentsPanel';
 import PromoCodesPanel from './panels/PromoCodesPanel';
-import TicketsPanel from './panels/TicketsPanel';
-import ConfigPanel from './panels/ConfigPanel';
 
 const ICONS = {
   overview: 'M4 13h6V4H4v9Zm0 7h6v-5H4v5Zm10 0h6V11h-6v9Zm0-16v5h6V4h-6Z',
@@ -102,7 +100,7 @@ const NAV_GROUPS = [
     ],
   },
   {
-    title: 'Billing & Platform',
+    title: 'Billing & Offers',
     items: [
       {
         key: 'payments',
@@ -119,22 +117,6 @@ const NAV_GROUPS = [
         icon: ICONS.promos,
         badgeKey: 'promos',
         Component: PromoCodesPanel,
-      },
-      {
-        key: 'tickets',
-        label: 'Support Tickets',
-        desc: 'Track and resolve patient & doctor requests',
-        icon: ICONS.tickets,
-        badgeKey: 'openTickets',
-        alertBadge: true,
-        Component: TicketsPanel,
-      },
-      {
-        key: 'config',
-        label: 'Settings',
-        desc: 'OTP security rules & telemedicine policy links',
-        icon: ICONS.config,
-        Component: ConfigPanel,
       },
     ],
   },
@@ -162,7 +144,6 @@ export default function AdminDashboard() {
         api.get('/admin/prescriptions'),
         api.get('/admin/payments'),
         api.get('/admin/promo-codes'),
-        api.get('/admin/tickets'),
       ]);
       setCounts({
         patients: results[0].status === 'fulfilled' ? (results[0].value.data.patients || []).length : undefined,
@@ -171,7 +152,6 @@ export default function AdminDashboard() {
         prescriptions: results[3].status === 'fulfilled' ? (results[3].value.data.prescriptions || []).length : undefined,
         payments: results[4].status === 'fulfilled' ? (results[4].value.data.payments || []).length : undefined,
         promos: results[5].status === 'fulfilled' ? (results[5].value.data.promoCodes || []).filter((p) => p.active).length : undefined,
-        openTickets: results[6].status === 'fulfilled' ? (results[6].value.data.tickets || []).filter((t) => t.status !== 'RESOLVED').length : undefined,
       });
     } catch {
       // ignore passive badge fetch failure
@@ -293,11 +273,6 @@ export default function AdminDashboard() {
                 >
                   <Icon path={ICONS.menu} className="h-4 w-4" />
                   <span>Menu</span>
-                  {counts.openTickets > 0 && (
-                    <span className="ml-0.5 rounded-full bg-amber-400 px-1.5 text-[10px] font-extrabold text-slate-950">
-                      {counts.openTickets}
-                    </span>
-                  )}
                 </button>
               </div>
             </div>

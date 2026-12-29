@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
 import CapsuleSplash from './components/CapsuleSplash';
+import RouteSeo from './components/RouteSeo';
 import Layout from './components/Layout';
 import LandingPage from './pages/LandingPage';
 import Login from './pages/Login';
@@ -19,7 +20,6 @@ import HealthMonitoring from './pages/patient/HealthMonitoring';
 import BookAppointment from './pages/patient/BookAppointment';
 import Appointments from './pages/patient/Appointments';
 import AppointmentDetail from './pages/patient/AppointmentDetail';
-import Support from './pages/patient/Support';
 import Messages from './pages/patient/Messages';
 
 import DoctorLayout from './pages/doctor/DoctorLayout';
@@ -62,6 +62,7 @@ function HomeRedirect() {
 export default function App() {
   return (
     <>
+      <RouteSeo />
       <CapsuleSplash />
       <Routes>
       <Route path="/" element={<LandingPage />} />
@@ -114,9 +115,6 @@ export default function App() {
 
           {/* 10. Health Monitoring */}
           <Route path="health-monitoring" element={<HealthMonitoring />} />
-
-          {/* 11. Help & Support */}
-          <Route path="support" element={<Support />} />
 
           {/* Booking & Consultation flows */}
           <Route path="book" element={<BookAppointment />} />
