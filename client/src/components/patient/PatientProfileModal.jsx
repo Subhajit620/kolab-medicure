@@ -17,7 +17,7 @@ export default function PatientProfileModal({ open, onClose }) {
     let mounted = true;
     let initial = {};
     try {
-      const stored = localStorage.getItem(`tuskmed_patient_extra_${activePatient.id}`);
+      const stored = localStorage.getItem(`arogyadisha_patient_extra_${activePatient.id}`);
       if (stored) initial = JSON.parse(stored) || {};
     } catch {
       initial = {};

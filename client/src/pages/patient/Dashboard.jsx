@@ -359,7 +359,7 @@ function PatientOverview({ patient, refresh }) {
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            onClick={() => window.dispatchEvent(new Event('tuskmed:replay-welcome'))}
+            onClick={() => window.dispatchEvent(new Event('arogyadisha:replay-welcome'))}
             className="btn-ghost text-xs text-slate-500 hover:text-teal-800"
           >
             Replay greeting

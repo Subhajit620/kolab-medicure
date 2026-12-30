@@ -570,7 +570,7 @@ export default function DoctorAppointmentDetail() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 flex-1">
                 <input
                   className="input"
-                  list="tuskmed-medicine-names"
+                  list="arogyadisha-medicine-names"
                   placeholder="Medicine"
                   value={m.name}
                   onChange={(e) => updateMedicine(i, 'name', e.target.value)}
@@ -591,16 +591,16 @@ export default function DoctorAppointmentDetail() {
               )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <input className="input" list="tuskmed-frequencies" placeholder="Frequency" value={m.frequency} onChange={(e) => updateMedicine(i, 'frequency', e.target.value)} />
-              <input className="input" list="tuskmed-durations" placeholder="Duration" value={m.duration} onChange={(e) => updateMedicine(i, 'duration', e.target.value)} />
-              <input className="input" list="tuskmed-instructions" placeholder="Instructions" value={m.instructions} onChange={(e) => updateMedicine(i, 'instructions', e.target.value)} />
+              <input className="input" list="arogyadisha-frequencies" placeholder="Frequency" value={m.frequency} onChange={(e) => updateMedicine(i, 'frequency', e.target.value)} />
+              <input className="input" list="arogyadisha-durations" placeholder="Duration" value={m.duration} onChange={(e) => updateMedicine(i, 'duration', e.target.value)} />
+              <input className="input" list="arogyadisha-instructions" placeholder="Instructions" value={m.instructions} onChange={(e) => updateMedicine(i, 'instructions', e.target.value)} />
             </div>
           </div>
         ))}
-        <datalist id="tuskmed-medicine-names">{COMMON_MEDICINES.map((v) => <option key={v} value={v} />)}</datalist>
-        <datalist id="tuskmed-frequencies">{COMMON_FREQUENCIES.map((v) => <option key={v} value={v} />)}</datalist>
-        <datalist id="tuskmed-durations">{COMMON_DURATIONS.map((v) => <option key={v} value={v} />)}</datalist>
-        <datalist id="tuskmed-instructions">{COMMON_INSTRUCTIONS.map((v) => <option key={v} value={v} />)}</datalist>
+        <datalist id="arogyadisha-medicine-names">{COMMON_MEDICINES.map((v) => <option key={v} value={v} />)}</datalist>
+        <datalist id="arogyadisha-frequencies">{COMMON_FREQUENCIES.map((v) => <option key={v} value={v} />)}</datalist>
+        <datalist id="arogyadisha-durations">{COMMON_DURATIONS.map((v) => <option key={v} value={v} />)}</datalist>
+        <datalist id="arogyadisha-instructions">{COMMON_INSTRUCTIONS.map((v) => <option key={v} value={v} />)}</datalist>
 
         <button className="text-sm text-brand-600 font-medium" onClick={() => setMedicines([...medicines, { ...EMPTY_MEDICINE }])}>
           + Add medicine

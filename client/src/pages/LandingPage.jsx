@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import api from '../api/client';
 import { AnimatePresence, motion } from '../components/motion';
 import { useAuth } from '../context/AuthContext';
-import TuskMedWordmark from '../components/TuskMedWordmark';
+import ArogyaDishaWordmark from '../components/ArogyaDishaWordmark';
 
 const FALLBACK_SPECIALITIES = [
   { id: 'spec-gm', name: 'General Medicine' },
@@ -519,7 +519,13 @@ export default function LandingPage() {
   const [loadingDoctors, setLoadingDoctors] = useState(true);
   const [activeCategory, setActiveCategory] = useState('All Services');
   const [activeSpecId, setActiveSpecId] = useState('');
-  const [doctorSearch, setDoctorSearch] = useState('');
+  const [doctorSearch, setDoctorSearch] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('q') || '';
+    } catch {
+      return '';
+    }
+  });
   const [cityFilter, setCityFilter] = useState('');
   const [availableOnly, setAvailableOnly] = useState(false);
 
@@ -891,7 +897,7 @@ export default function LandingPage() {
     if (e) e.preventDefault();
     if (queryText.trim()) {
       try {
-        sessionStorage.setItem('tuskmed_draft_query', queryText.trim());
+        sessionStorage.setItem('arogyadisha_draft_query', queryText.trim());
       } catch {
         // ignore storage errors
       }
@@ -946,7 +952,7 @@ export default function LandingPage() {
             className="flex items-center focus:outline-none cursor-pointer shrink-0 min-w-0 max-w-[54vw] sm:max-w-none rounded-xl"
             title="ArogyaDisha Home"
           >
-            <TuskMedWordmark
+            <ArogyaDishaWordmark
               className={`w-auto max-w-full transition-all duration-300 ${
                 scrolled ? 'h-6 min-[380px]:h-7 sm:h-8 xl:h-9' : 'h-6 min-[380px]:h-7 sm:h-9 xl:h-10'
               }`}
@@ -2461,7 +2467,7 @@ export default function LandingPage() {
                       </svg>
                     </span>
                     <div className="space-y-1.5 min-w-0 flex-1">
-                      <h4 className="font-bold text-white text-[15px] sm:text-base leading-snug">{item.title}</h4>
+                      <h3 className="font-bold text-white text-[15px] sm:text-base leading-snug">{item.title}</h3>
                       <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">{item.desc}</p>
                     </div>
                   </div>
@@ -2533,7 +2539,7 @@ export default function LandingPage() {
               <div className="h-full rounded-2xl bg-white/[0.04] backdrop-blur-md border border-white/10 p-4 sm:p-6 space-y-3.5 sm:space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="inline-flex items-center rounded-xl bg-white/95 px-3 py-1.5 sm:px-3.5 sm:py-2 shadow-sm">
-                    <TuskMedWordmark className="h-7 sm:h-8 w-auto" primaryColor="#0F172A" accentColor="#0369A1" />
+                    <ArogyaDishaWordmark className="h-7 sm:h-8 w-auto" primaryColor="#0F172A" accentColor="#0369A1" />
                   </div>
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/15 border border-sky-400/25 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-sky-200 min-[920px]:hidden">
                     <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />

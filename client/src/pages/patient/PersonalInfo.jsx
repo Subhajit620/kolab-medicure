@@ -35,7 +35,7 @@ export default function PersonalInfo() {
     }
 
     let mounted = true;
-    const savedExtra = localStorage.getItem(`tuskmed_patient_extra_${activePatient.id}`);
+    const savedExtra = localStorage.getItem(`arogyadisha_patient_extra_${activePatient.id}`);
     let localExtra = {};
     if (savedExtra) {
       try {
@@ -145,7 +145,7 @@ export default function PersonalInfo() {
           medicalHistory: formData.medicalHistory,
         };
         await api.put(`/patient-portal/profile-extra/${savedPatient.id}`, extraPayload).catch(() => {});
-        localStorage.setItem(`tuskmed_patient_extra_${savedPatient.id}`, JSON.stringify(extraPayload));
+        localStorage.setItem(`arogyadisha_patient_extra_${savedPatient.id}`, JSON.stringify(extraPayload));
       }
 
       setMessage({

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useReducedMotion } from 'framer-motion';
 import { AnimatePresence, motion } from './motion';
-import TuskMedWordmark from './TuskMedWordmark';
+import ArogyaDishaWordmark from './ArogyaDishaWordmark';
 
 const SPLASH_DURATION_MS = 2_450;
 const BREAK_DELAY_S = 0.68;
@@ -61,12 +61,12 @@ export default function CapsuleSplash() {
 
   useEffect(() => {
     if (!visible) {
-      window.__TUSKMED_SPLASH_ACTIVE__ = false;
-      window.dispatchEvent(new Event('tuskmed:splash-done'));
+      window.__AROGYADISHA_SPLASH_ACTIVE__ = false;
+      window.dispatchEvent(new Event('arogyadisha:splash-done'));
       return undefined;
     }
 
-    window.__TUSKMED_SPLASH_ACTIVE__ = true;
+    window.__AROGYADISHA_SPLASH_ACTIVE__ = true;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
@@ -92,8 +92,8 @@ export default function CapsuleSplash() {
       setBroken(false);
       setVisible(true);
     };
-    window.addEventListener('tuskmed:replay-splash', handleReplay);
-    return () => window.removeEventListener('tuskmed:replay-splash', handleReplay);
+    window.addEventListener('arogyadisha:replay-splash', handleReplay);
+    return () => window.removeEventListener('arogyadisha:replay-splash', handleReplay);
   }, []);
 
   const skip = () => {
@@ -294,7 +294,7 @@ export default function CapsuleSplash() {
               transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
               className="mt-1 flex flex-col items-center gap-2"
             >
-              <TuskMedWordmark
+              <ArogyaDishaWordmark
                 className="h-9 sm:h-11 w-auto"
                 primaryColor="#0F172A"
                 accentColor="#0F766E"

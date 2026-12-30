@@ -1,9 +1,9 @@
 {
-  "name": "medicure-server",
+  "name": "arogyadisha-server",
   "version": "1.0.0",
   "private": true,
   "type": "commonjs",
-  "description": "Medicure Teleconsult API server",
+  "description": "ArogyaDisha Teleconsult API server",
   "scripts": {
     "dev": "nodemon src/index.js",
     "start": "node src/index.js",

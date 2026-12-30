@@ -21,6 +21,7 @@ const uploadRoutes = require('./routes/uploads');
 
 function createApp() {
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
   function isAllowedOrigin(origin, ownOrigin) {
@@ -89,13 +90,45 @@ function createApp() {
   app.use('/api/doctor', doctorPortalRoutes);
   app.use('/api/admin', adminRoutes);
 
+  // Tell search engines never to index private API, upload, portal, or consultation room endpoints.
+  app.use((req, res, next) => {
+    if (
+      req.path.startsWith('/api') ||
+      req.path.startsWith('/uploads') ||
+      req.path.startsWith('/consultation') ||
+      req.path.startsWith('/patient') ||
+      req.path.startsWith('/doctor') ||
+      req.path.startsWith('/admin') ||
+      req.path === '/home'
+    ) {
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    }
+    next();
+  });
+
   // Serve built frontend (client/dist) and SPA fallback for routes like /consultation/:id
   const clientDist = path.join(__dirname, '..', '..', 'client', 'dist');
   const clientIndex = path.join(clientDist, 'index.html');
   if (fs.existsSync(clientIndex)) {
-    app.use(express.static(clientDist));
+    app.use(
+      express.static(clientDist, {
+        setHeaders(res, filePath) {
+          if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (
+            filePath.endsWith('index.html') ||
+            filePath.endsWith('robots.txt') ||
+            filePath.endsWith('sitemap.xml') ||
+            filePath.endsWith('site.webmanifest')
+          ) {
+            res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+          }
+        },
+      })
+    );
     app.get('*', (req, res, next) => {
       if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) return next();
+      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
       return res.sendFile(clientIndex);
     });
   }

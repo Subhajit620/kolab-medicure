@@ -1,6 +1,6 @@
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import TuskMedWordmark from './TuskMedWordmark';
+import ArogyaDishaWordmark from './ArogyaDishaWordmark';
 
 export default function Layout() {
   const { account, activePatient, logout } = useAuth();
@@ -54,7 +54,7 @@ export default function Layout() {
               className="flex items-center gap-2.5 cursor-pointer group shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 rounded-lg"
               title="Go to Dashboard"
             >
-              <TuskMedWordmark
+              <ArogyaDishaWordmark
                 className="h-7 sm:h-9 w-auto transition-opacity duration-150 group-hover:opacity-90"
                 primaryColor="#0F172A"
                 accentColor="#0F766E"

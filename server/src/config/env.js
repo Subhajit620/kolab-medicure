@@ -36,7 +36,7 @@ module.exports = {
   clientOrigin,
   clientOrigins: clientOrigin.split(',').map((origin) => origin.trim().replace(/\/$/, '')).filter(Boolean),
   jwtSecret: jwtSecret || 'dev-secret-change-me',
-  sessionCookieName: process.env.SESSION_COOKIE_NAME || 'medicure_session',
+  sessionCookieName: process.env.SESSION_COOKIE_NAME || 'arogyadisha_session',
   // Platform admin credentials (UID + password). Mobile is normalized so
   // "8101421053" and "+918101421053" resolve to the same canonical account.
   reservedAdminMobile: rawReservedAdmin ? normalizeMobile(rawReservedAdmin) : '',
@@ -82,11 +82,11 @@ module.exports = {
   },
   daily: {
     apiKey: process.env.DAILY_API_KEY || '',
-    domain: process.env.DAILY_DOMAIN || 'medicure.daily.co',
+    domain: process.env.DAILY_DOMAIN || 'arogyadisha.daily.co',
   },
   storage: {
     provider: process.env.STORAGE_PROVIDER || 's3',
-    bucket: process.env.S3_BUCKET || 'medicure-uploads',
+    bucket: process.env.S3_BUCKET || 'arogyadisha-uploads',
     region: process.env.S3_REGION || 'ap-south-1',
     accessKeyId: process.env.S3_ACCESS_KEY_ID || '',
     secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || '',

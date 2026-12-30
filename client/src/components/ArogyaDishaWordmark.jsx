@@ -4,7 +4,7 @@ import React from 'react';
  * ArogyaDisha Official Emblem & Horizontal Brand Wordmark.
  * Automatically adapts wordmark contrast for light headers and dark footers.
  */
-export default function TuskMedWordmark({
+export default function ArogyaDishaWordmark({
   className = 'h-10 w-auto',
   primaryColor = '#0F172A',
   accentColor, // kept for backward compatibility with callers

@@ -65,7 +65,7 @@ export default function RegisterPatient() {
       };
 
       await api.put(`/patient-portal/profile-extra/${newPatient.id}`, extraPayload).catch(() => {});
-      localStorage.setItem(`tuskmed_patient_extra_${newPatient.id}`, JSON.stringify(extraPayload));
+      localStorage.setItem(`arogyadisha_patient_extra_${newPatient.id}`, JSON.stringify(extraPayload));
 
       if (form.makeActive) {
         await switchActivePatient(newPatient.id);

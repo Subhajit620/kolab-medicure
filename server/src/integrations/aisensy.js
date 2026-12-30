@@ -5,8 +5,8 @@ const { normalizeMobile } = require('../utils/mobile');
 /**
  * WhatsApp OTP delivery via AiSensy - replaces Meta Cloud API as the
  * sending layer behind auth.js's OTP request/resend endpoints, using the
- * configured AiSensy "Medicure" project, its OTP API Campaign, and the
- * approved `medicure_otp` Authentication template (single body parameter
+ * configured AiSensy "ArogyaDisha" project, its OTP API Campaign, and the
+ * approved `arogyadisha_otp` Authentication template (single body parameter
  * {{1}}, Copy Code button enabled).
  */
 
@@ -48,7 +48,7 @@ async function sendOtp(mobile, code) {
     recordOutbox({ mobile, note: 'otp via aisensy (mock/fallback)', at: new Date().toISOString() });
     if (env.nodeEnv !== 'production') {
       // eslint-disable-next-line no-console
-      console.log(`[Medicure OTP] Verification code generated for ${mobile}: ${code}`);
+      console.log(`[ArogyaDisha OTP] Verification code generated for ${mobile}: ${code}`);
     }
     return { mocked: true, id: `mock_${Date.now()}` };
   }
@@ -62,7 +62,7 @@ async function sendOtp(mobile, code) {
     }
     if (env.nodeEnv !== 'production') {
       // eslint-disable-next-line no-console
-      console.log(`[Medicure OTP] Verification code generated for ${mobile}: ${code}`);
+      console.log(`[ArogyaDisha OTP] Verification code generated for ${mobile}: ${code}`);
     } else {
       // eslint-disable-next-line no-console
       console.error('[aisensy] OTP delivery failed:', err.message);
@@ -130,7 +130,7 @@ function sendViaAiSensyPayload(payloadObj) {
 }
 
 /**
- * Sends the OTP through AiSensy's Campaign API against the `medicure_otp`
+ * Sends the OTP through AiSensy's Campaign API against the `arogyadisha_otp`
  * Authentication template. Retries with standard payload only when a
  * 4xx validation error suggests button format mismatch (never on timeouts).
  */
@@ -140,7 +140,7 @@ async function sendViaAiSensy(destination, code) {
       apiKey: env.aisensy.apiKey,
       campaignName: env.aisensy.campaignName,
       destination,
-      userName: 'Medicure User',
+      userName: 'ArogyaDisha User',
       templateParams: [code],
       buttons: [
         {
@@ -168,7 +168,7 @@ async function sendViaAiSensy(destination, code) {
       apiKey: env.aisensy.apiKey,
       campaignName: env.aisensy.campaignName,
       destination,
-      userName: 'Medicure User',
+      userName: 'ArogyaDisha User',
       templateParams: [code],
     });
     // eslint-disable-next-line no-console
@@ -217,7 +217,7 @@ async function sendCampaignMessage(mobile, { campaignName, userName = 'Patient',
     }
     if (throwOnError) throw err;
     // eslint-disable-next-line no-console
-    console.warn(`[Medicure Campaign] Notification failed for ${destination}: Campaign="${activeCampaign}"`, err.message);
+    console.warn(`[ArogyaDisha Campaign] Notification failed for ${destination}: Campaign="${activeCampaign}"`, err.message);
     recordOutbox({ destination, note: 'aisensy campaign (fallback)', templateParams, at: new Date().toISOString() });
     return { mocked: true, fallback: true, id: `fallback_${Date.now()}` };
   }

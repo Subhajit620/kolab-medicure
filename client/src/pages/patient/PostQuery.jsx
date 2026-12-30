@@ -20,8 +20,8 @@ export default function PostQuery() {
   const { activePatient } = useAuth();
   const [description, setDescription] = useState(() => {
     try {
-      const saved = sessionStorage.getItem('tuskmed_draft_query') || '';
-      if (saved) sessionStorage.removeItem('tuskmed_draft_query');
+      const saved = sessionStorage.getItem('arogyadisha_draft_query') || '';
+      if (saved) sessionStorage.removeItem('arogyadisha_draft_query');
       return saved;
     } catch {
       return '';

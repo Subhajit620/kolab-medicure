@@ -1,7 +1,7 @@
 import axios from 'axios';
 
-export const AUTH_TOKEN_STORAGE_KEY = 'medicure_auth_token';
-export const AUTH_CACHE_STORAGE_KEY = 'medicure_auth_cache';
+export const AUTH_TOKEN_STORAGE_KEY = 'arogyadisha_auth_token';
+export const AUTH_CACHE_STORAGE_KEY = 'arogyadisha_auth_cache';
 
 export function getStoredAuthToken() {
   try {

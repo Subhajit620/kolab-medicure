@@ -14,7 +14,7 @@ export default function WelcomeModal({ forceOpen = false, onClose }) {
       setOpen(true);
       return;
     }
-    const seen = sessionStorage.getItem('tuskmed_welcome_seen');
+    const seen = sessionStorage.getItem('arogyadisha_welcome_seen');
     if (!seen) {
       const timer = setTimeout(() => setOpen(true), 600);
       return () => clearTimeout(timer);
@@ -22,7 +22,7 @@ export default function WelcomeModal({ forceOpen = false, onClose }) {
   }, [forceOpen]);
 
   const handleDismiss = () => {
-    sessionStorage.setItem('tuskmed_welcome_seen', 'true');
+    sessionStorage.setItem('arogyadisha_welcome_seen', 'true');
     setOpen(false);
     if (onClose) onClose();
   };

@@ -82,11 +82,11 @@ export default function PatientWelcomePopup({ patientName, name, role = 'PATIENT
       }, 240);
     };
 
-    if (window.__TUSKMED_SPLASH_ACTIVE__) {
+    if (window.__AROGYADISHA_SPLASH_ACTIVE__) {
       const onSplashDone = () => scheduleOpen();
-      window.addEventListener('tuskmed:splash-done', onSplashDone, { once: true });
+      window.addEventListener('arogyadisha:splash-done', onSplashDone, { once: true });
       return () => {
-        window.removeEventListener('tuskmed:splash-done', onSplashDone);
+        window.removeEventListener('arogyadisha:splash-done', onSplashDone);
         window.clearTimeout(startTimer);
       };
     }
@@ -101,8 +101,8 @@ export default function PatientWelcomePopup({ patientName, name, role = 'PATIENT
       setRunId((n) => n + 1);
       setOpen(true);
     };
-    window.addEventListener('tuskmed:replay-welcome', handleReplay);
-    return () => window.removeEventListener('tuskmed:replay-welcome', handleReplay);
+    window.addEventListener('arogyadisha:replay-welcome', handleReplay);
+    return () => window.removeEventListener('arogyadisha:replay-welcome', handleReplay);
   }, []);
 
   // 6-second auto-dismiss timer + countdown

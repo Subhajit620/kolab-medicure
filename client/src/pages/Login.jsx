@@ -3,7 +3,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import api, { apiErrorMessage, setStoredAuthToken } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { AnimatePresence, motion } from '../components/motion';
-import TuskMedWordmark from '../components/TuskMedWordmark';
+import ArogyaDishaWordmark from '../components/ArogyaDishaWordmark';
 import './Login.css';
 
 const ROLE_CONFIG = {
@@ -434,7 +434,7 @@ export default function Login() {
             className="flex items-center gap-2 sm:gap-3 cursor-pointer group min-w-0 focus:outline-none rounded-xl"
             title="Back to Home"
           >
-            <TuskMedWordmark
+            <ArogyaDishaWordmark
               className="h-7 sm:h-10 w-auto transition-transform duration-200 group-hover:scale-[1.02]"
               primaryColor="#0F172A"
               accentColor="#0369A1"
