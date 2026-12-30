@@ -96,10 +96,6 @@ export default function CapsuleSplash() {
     return () => window.removeEventListener('arogyadisha:replay-splash', handleReplay);
   }, []);
 
-  const skip = () => {
-    setVisible(false);
-  };
-
   return (
     <AnimatePresence>
       {visible && (
@@ -121,15 +117,6 @@ export default function CapsuleSplash() {
             aria-hidden="true"
             className="pointer-events-none absolute -bottom-24 -right-24 h-80 w-80 rounded-full bg-sky-300/35 blur-3xl"
           />
-
-          {/* Subtle Skip Button */}
-          <button
-            type="button"
-            onClick={skip}
-            className="absolute top-4 right-4 sm:top-6 sm:right-6 z-20 rounded-full border border-white/90 bg-white/75 px-3.5 py-1.5 text-xs font-medium text-slate-500 backdrop-blur-md hover:bg-white hover:text-slate-900 transition-colors cursor-pointer"
-          >
-            Skip
-          </button>
 
           {/* Centerpiece Stage */}
           <div className="relative z-10 flex w-full max-w-md flex-col items-center text-center">
