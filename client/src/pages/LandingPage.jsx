@@ -1444,7 +1444,7 @@ export default function LandingPage() {
                       <img
                         src={activeHeroSlide.image}
                         alt={activeHeroSlide.alt}
-                        fetchPriority={heroSlide === 0 ? 'high' : 'auto'}
+                        fetchPriority={heroSlideIndex === 0 ? 'high' : 'auto'}
                         decoding="async"
                         className="w-full h-full object-cover object-center"
                       />
