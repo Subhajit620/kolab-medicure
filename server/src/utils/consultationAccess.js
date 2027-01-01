@@ -6,6 +6,14 @@ function consultationPath(appointmentId) {
   return `/consultation/${encodeURIComponent(appointmentId)}`;
 }
 
+function formatMeetingUrl(url, appointmentId) {
+  const origin = (env.clientOrigin || 'http://localhost:5173').split(',')[0].trim().replace(/\/$/, '');
+  if (appointmentId) return origin + consultationPath(appointmentId);
+  if (!url) return '';
+  if (url.startsWith('http://') || url.startsWith('https://')) return url;
+  return `${origin}${url.startsWith('/') ? '' : '/'}${url}`;
+}
+
 function consultationRole(account, appointment) {
   if (account?.role === 'PATIENT' && appointment?.patient?.accountId === account.id) return 'PATIENT';
   if (
@@ -66,6 +74,7 @@ function ensureConsultationPolicyAccepted(account) {
 module.exports = {
   consultationRole,
   consultationPath,
+  formatMeetingUrl,
   consultationWindow,
   consultationIceServers,
   ensureConsultationPolicyAccepted,

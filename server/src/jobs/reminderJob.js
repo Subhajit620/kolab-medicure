@@ -1,39 +1,14 @@
 const prisma = require('../db/prisma');
-const { sendPatientReminder, sendDoctorReminder } = require('../integrations/whatsapp');
 const { createReminderBoxMessages } = require('../utils/appointmentMessages');
 const { audit } = require('../utils/audit');
 
 const REMINDER_WINDOW_MINUTES = 15; // send once an appointment is within this window
 
-/** Pull a usable mobile number off a doctor record, whatever the field is called. */
-function doctorMobile(doctor) {
-  if (!doctor) return null;
-  return (
-    doctor.account?.mobile ||
-    doctor.mobile ||
-    doctor.phone ||
-    doctor.contactNumber ||
-    null
-  );
-}
-
-/** Same idea for the patient record. */
-function patientMobile(patient) {
-  if (!patient) return null;
-  return (
-    patient.mobile ||
-    patient.account?.mobile ||
-    patient.phone ||
-    patient.contactNumber ||
-    null
-  );
-}
-
 /**
- * WhatsApp + Message Box reminders before the appointment. Runs on a short
- * interval and sends (at most once, tracked via `reminderSentAt`) DIFFERENT,
- * role-specific reminders to BOTH the doctor and the patient of any CONFIRMED
- * appointment whose slot starts within the reminder window.
+ * In-app Message Box reminders before the appointment. Runs on a short
+ * interval and posts (at most once, tracked via `reminderSentAt`) role-specific
+ * reminders to BOTH the doctor and the patient of any CONFIRMED appointment
+ * whose slot starts within the reminder window.
  */
 let reminderRunning = false;
 
@@ -77,7 +52,7 @@ async function sendDueReminders() {
           meetingUrl: appt.videoLink,
         };
 
-        // 1. Post separate Doctor & Patient reminder messages (with Video Joining Link) into in-app Message Box
+        // Post separate Doctor & Patient reminder messages (with Video Joining Link) into in-app Message Box
         try {
           // eslint-disable-next-line no-await-in-loop
           await createReminderBoxMessages(payload);
@@ -89,48 +64,8 @@ async function sendDueReminders() {
           );
         }
 
-        // 2. Send Doctor-specific WhatsApp reminder (mentions Patient name, date, time)
-        const docTo = doctorMobile(appt.doctor);
-        if (!docTo) {
-          console.warn(
-            `[reminderJob] appointment ${appt.id}: doctor ${appt.doctor?.id || '?'} has no mobile, skipping`
-          );
-        } else {
-          try {
-            // eslint-disable-next-line no-await-in-loop
-            await sendDoctorReminder(docTo, payload);
-            sentTo.push('DOCTOR');
-            console.log(`[reminderJob] appointment ${appt.id}: doctor reminder sent to ${docTo}`);
-          } catch (docErr) {
-            console.error(
-              `[reminderJob] appointment ${appt.id}: doctor reminder failed:`,
-              docErr.message
-            );
-          }
-        }
-
-        // 3. Send Patient-specific WhatsApp reminder (mentions Doctor name, date, time)
-        const patTo = patientMobile(appt.patient);
-        if (!patTo) {
-          console.warn(
-            `[reminderJob] appointment ${appt.id}: patient ${appt.patient?.id || '?'} has no mobile, skipping`
-          );
-        } else {
-          try {
-            // eslint-disable-next-line no-await-in-loop
-            await sendPatientReminder(patTo, payload);
-            sentTo.push('PATIENT');
-            console.log(`[reminderJob] appointment ${appt.id}: patient reminder sent to ${patTo}`);
-          } catch (patErr) {
-            console.error(
-              `[reminderJob] appointment ${appt.id}: patient reminder failed:`,
-              patErr.message
-            );
-          }
-        }
-
         if (sentTo.length === 0) {
-          // Every delivery channel failed — release claim so next tick can retry.
+          // Delivery failed — release claim so next tick can retry.
           // eslint-disable-next-line no-await-in-loop
           await prisma.appointment.update({
             where: { id: appt.id },

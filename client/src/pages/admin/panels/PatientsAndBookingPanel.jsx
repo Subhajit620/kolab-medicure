@@ -339,7 +339,11 @@ export default function PatientsAndBookingPanel({ onMetricsSync }) {
         setSelectedPatientId(created.id);
         setPatientMode('existing');
       } else {
-        const res = await api.put(`/admin/patients/${patientModal.patient.id}`, modalForm);
+        const editPayload = { ...modalForm };
+        if (String(patientModal.patient.age ?? '') === String(modalForm.age ?? '').trim()) {
+          delete editPayload.age;
+        }
+        const res = await api.put(`/admin/patients/${patientModal.patient.id}`, editPayload);
         toast.success(`Updated patient ${res.data.patient.name} successfully.`);
         setPatientModal(null);
         await loadData();
@@ -482,20 +486,6 @@ export default function PatientsAndBookingPanel({ onMetricsSync }) {
     return `${window.location.origin}/consultation/${appt.id}?role=DOCTOR`;
   };
 
-  const shareToWhatsApp = (appt) => {
-    const url = getPatientJoinUrl(appt);
-    const patientName = appt?.patient?.name || 'Patient';
-    const doctorName = appt?.doctor?.name || 'Doctor';
-    const when = new Date(appt?.slot?.start || appt?.createdAt).toLocaleString('en-IN');
-    const text = `Hello ${patientName}, your ArogyaDisha Video Consultation with ${doctorName} is scheduled for ${when}.\n\nJoin your consultation here:\n${url}`;
-    const digits = String(appt?.patient?.mobile || '').replace(/[^\d]/g, '');
-    const waPhone = digits.length === 10 ? `91${digits}` : digits;
-    const waUrl = waPhone
-      ? `https://wa.me/${waPhone}?text=${encodeURIComponent(text)}`
-      : `https://wa.me/?text=${encodeURIComponent(text)}`;
-    window.open(waUrl, '_blank', 'noopener,noreferrer');
-  };
-
   const startBookingForPatient = (p) => {
     setPatientMode('existing');
     setSelectedPatientId(p.id);
@@ -586,15 +576,6 @@ export default function PatientsAndBookingPanel({ onMetricsSync }) {
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                {bookedResult.appointment.mode === 'VIDEO' && (
-                  <button
-                    type="button"
-                    onClick={() => shareToWhatsApp(bookedResult.appointment)}
-                    className="rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white transition-colors cursor-pointer"
-                  >
-                    Share on WhatsApp
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={() => setBookedResult(null)}
@@ -808,6 +789,17 @@ export default function PatientsAndBookingPanel({ onMetricsSync }) {
                         required
                       />
                     </div>
+                  </div>
+
+                  <div>
+                    <label className="label">Email Address (for Password Recovery)</label>
+                    <input
+                      className="input"
+                      type="email"
+                      placeholder="patient@example.com"
+                      value={patientForm.email}
+                      onChange={(e) => setPatientForm({ ...patientForm, email: e.target.value })}
+                    />
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -1425,7 +1417,7 @@ export default function PatientsAndBookingPanel({ onMetricsSync }) {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
             <div>
               <h3 className="text-base font-bold text-slate-900">Video Consultation Links ({activeVideoAppointments.length})</h3>
-              <p className="text-xs text-slate-500">Copy or send patient video joining links via WhatsApp</p>
+              <p className="text-xs text-slate-500">Copy patient and doctor video consultation joining links</p>
             </div>
             <div className="flex items-center gap-2 w-full sm:w-auto">
               <input
@@ -1514,13 +1506,6 @@ export default function PatientsAndBookingPanel({ onMetricsSync }) {
                         <Icon path={ICONS.copy} className="h-3.5 w-3.5" />
                         <span>Doctor Link</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => shareToWhatsApp(a)}
-                        className="btn-primary !py-2 !px-3.5 text-xs"
-                      >
-                        <span>Share on WhatsApp</span>
-                      </button>
                     </div>
                   </div>
                 );
@@ -1599,6 +1584,17 @@ export default function PatientsAndBookingPanel({ onMetricsSync }) {
                       required
                     />
                   </div>
+                </div>
+
+                <div>
+                  <label className="label">Email Address (for Password Recovery)</label>
+                  <input
+                    className="input"
+                    type="email"
+                    placeholder="e.g. ananya@example.com"
+                    value={modalForm.email}
+                    onChange={(e) => setModalForm({ ...modalForm, email: e.target.value })}
+                  />
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

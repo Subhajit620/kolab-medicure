@@ -1,28 +1,47 @@
+const bcrypt = require('bcryptjs');
 const request = require('supertest');
-const { app, prisma, uniqueMobile, makeSpecialityAndDoctor } = require('./helpers');
+const { app, prisma, makeSpecialityAndDoctor } = require('./helpers');
 
 describe('Admin Doctor Management', () => {
   let adminAgent;
 
   beforeAll(async () => {
     adminAgent = request.agent(app);
-    // Onboard an admin
     const adminMobile = '+919999999999';
+    const adminPassword = 'AdminTest@123';
+    const passwordHash = await bcrypt.hash(adminPassword, 10);
+
     let adminAccount = await prisma.account.findUnique({ where: { mobile: adminMobile } });
     if (!adminAccount) {
       adminAccount = await prisma.account.create({
-        data: { mobile: adminMobile, role: 'ADMIN', verified: true, acceptedPolicyAt: new Date() },
+        data: {
+          mobile: adminMobile,
+          loginId: 'ADMIN_TEST',
+          passwordHash,
+          role: 'ADMIN',
+          verified: true,
+          acceptedPolicyAt: new Date(),
+        },
       });
-    } else if (adminAccount.role !== 'ADMIN') {
-      await prisma.account.update({ where: { id: adminAccount.id }, data: { role: 'ADMIN' } });
+    } else {
+      await prisma.account.update({
+        where: { id: adminAccount.id },
+        data: { role: 'ADMIN', passwordHash, verified: true, acceptedPolicyAt: new Date() },
+      });
     }
 
-    const reqRes = await adminAgent.post('/api/auth/otp/request').send({ mobile: adminMobile });
-    await adminAgent.post('/api/auth/otp/verify').send({ otpId: reqRes.body.otpId, code: reqRes.body.devCode });
+    const loginRes = await adminAgent.post('/api/auth/login').send({
+      identifier: adminMobile,
+      password: adminPassword,
+      role: 'ADMIN',
+    });
+    if (loginRes.status !== 200) {
+      throw new Error(`admin login failed: ${JSON.stringify(loginRes.body)}`);
+    }
   });
 
   test('admin can delete a doctor and their associated slots', async () => {
-    const { doctor, speciality } = await makeSpecialityAndDoctor();
+    const { doctor } = await makeSpecialityAndDoctor();
 
     // Create a slot for this doctor
     await prisma.slot.create({

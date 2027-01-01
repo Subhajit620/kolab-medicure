@@ -35,7 +35,7 @@ export default function PromoCodesPanel({ onMetricsSync }) {
         code: form.code.trim().toUpperCase(),
         discountPct: Number(form.discountPct),
         maxUses: form.maxUses ? Number(form.maxUses) : undefined,
-        expiry: new Date(form.expiry).toISOString(),
+        expiry: form.expiry,
       });
       toast.success(`Promo code ${form.code.trim().toUpperCase()} created!`);
       setForm({ code: '', discountPct: '', maxUses: '', expiry: '' });

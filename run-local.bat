@@ -1,6 +1,6 @@
 @echo off
 echo ===================================================
-echo   Starting MediCore Solutions on Localhost
+echo   Starting ArogyaDisha on Localhost
 echo ===================================================
 
 echo [1/4] Starting PostgreSQL database via Docker (port 5433)...
@@ -25,13 +25,13 @@ if not exist "node_modules" (
 
 echo [4/4] Starting Backend (http://localhost:4000) and Frontend (http://localhost:5173)...
 cd /d "%~dp0"
-start "MediCore Backend (Port 4000)" cmd /k "cd /d "%~dp0server" && npm run dev"
-start "MediCore Frontend (Port 5173)" cmd /k "cd /d "%~dp0client" && npm run dev"
+start "ArogyaDisha Backend (Port 4000)" cmd /k "cd /d "%~dp0server" && npm run dev"
+start "ArogyaDisha Frontend (Port 5173)" cmd /k "cd /d "%~dp0client" && npm run dev"
 
 echo.
 echo ===================================================
 echo   Backend API : http://localhost:4000
 echo   Frontend UI : http://localhost:5173
-echo   Admin Login : 8101421053 (OTP shown in UI/console)
+echo   Admin Login : 8101421053 / Saha@123
 echo ===================================================
 pause

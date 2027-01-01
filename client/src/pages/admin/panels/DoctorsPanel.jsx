@@ -6,6 +6,7 @@ import { useConfirm } from '../../../components/ConfirmDialog';
 
 const emptyForm = {
   mobile: '',
+  email: '',
   loginId: '',
   password: '',
   name: '',
@@ -42,7 +43,7 @@ export default function DoctorsPanel({ onMetricsSync }) {
 
   // Reset / Update Doctor Credentials Modal
   const [credModalDoctor, setCredModalDoctor] = useState(null);
-  const [credForm, setCredForm] = useState({ loginId: '', password: '' });
+  const [credForm, setCredForm] = useState({ loginId: '', email: '', password: '' });
   const [showCredPassword, setShowCredPassword] = useState(false);
   const [savingCred, setSavingCred] = useState(false);
 
@@ -71,7 +72,7 @@ export default function DoctorsPanel({ onMetricsSync }) {
   }, [load]);
 
   const copyCredentials = (cred) => {
-    const text = `ArogyaDisha Doctor Login Credentials\nDoctor: ${cred.name}\nDoctor ID: ${cred.loginId || cred.mobile}\nMobile: ${cred.mobile}\nPassword: ${cred.password}\nLogin URL: ${window.location.origin}/login?role=doctor`;
+    const text = `ArogyaDisha Doctor Login Credentials\nDoctor: ${cred.name}\nDoctor ID: ${cred.loginId || cred.mobile}\nEmail: ${cred.email || 'Not set'}\nMobile: ${cred.mobile}\nPassword: ${cred.password}\nLogin URL: ${window.location.origin}/login?role=doctor`;
     navigator.clipboard?.writeText(text).catch(() => {});
     toast?.success('Doctor login credentials copied to clipboard!');
   };
@@ -145,6 +146,11 @@ export default function DoctorsPanel({ onMetricsSync }) {
   const submit = async (e) => {
     e.preventDefault();
     setError('');
+    const cleanEmail = form.email.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      setError('Please enter a valid email address for the doctor (used for password recovery).');
+      return;
+    }
     if (!form.password || form.password.length < 6) {
       setError('Please enter a login password of at least 6 characters for this doctor.');
       return;
@@ -155,6 +161,7 @@ export default function DoctorsPanel({ onMetricsSync }) {
       const res = await api.post('/admin/doctors', {
         ...form,
         mobile: form.mobile.trim(),
+        email: cleanEmail,
         loginId: form.loginId.trim() || undefined,
         password: plainPassword,
         fee: Number(form.fee),
@@ -166,6 +173,7 @@ export default function DoctorsPanel({ onMetricsSync }) {
       setCreatedCredentials({
         name: created.name,
         loginId: created.account?.loginId || '',
+        email: created.email || created.account?.email || cleanEmail,
         mobile: created.account?.mobile || form.mobile.trim(),
         password: plainPassword,
       });
@@ -183,6 +191,7 @@ export default function DoctorsPanel({ onMetricsSync }) {
     setCredModalDoctor(doctor);
     setCredForm({
       loginId: doctor.account?.loginId || '',
+      email: doctor.email || doctor.account?.email || '',
       password: '',
     });
     setShowCredPassword(false);
@@ -191,8 +200,13 @@ export default function DoctorsPanel({ onMetricsSync }) {
   const handleSaveCredentials = async (e) => {
     e.preventDefault();
     if (!credModalDoctor) return;
-    if (!credForm.loginId.trim() && !credForm.password) {
-      toast?.error('Enter a Doctor ID or a new Password to update.');
+    const cleanEmail = credForm.email.trim().toLowerCase();
+    if (!credForm.loginId.trim() && !cleanEmail && !credForm.password) {
+      toast?.error('Enter a Doctor ID, Email, or new Password to update.');
+      return;
+    }
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      toast?.error('Please enter a valid email address.');
       return;
     }
     if (credForm.password && credForm.password.length < 6) {
@@ -203,6 +217,7 @@ export default function DoctorsPanel({ onMetricsSync }) {
     try {
       const res = await api.put(`/admin/doctors/${credModalDoctor.id}/credentials`, {
         loginId: credForm.loginId.trim(),
+        email: cleanEmail,
         ...(credForm.password ? { password: credForm.password } : {}),
       });
       const updated = res.data.doctor;
@@ -210,6 +225,7 @@ export default function DoctorsPanel({ onMetricsSync }) {
         setCreatedCredentials({
           name: updated.name,
           loginId: updated.account?.loginId || '',
+          email: updated.email || updated.account?.email || cleanEmail,
           mobile: updated.account?.mobile || '',
           password: credForm.password,
         });
@@ -228,7 +244,9 @@ export default function DoctorsPanel({ onMetricsSync }) {
     d.name.toLowerCase().includes(search.toLowerCase()) ||
     (d.speciality?.name && d.speciality.name.toLowerCase().includes(search.toLowerCase())) ||
     (d.account?.mobile && d.account.mobile.includes(search)) ||
-    (d.account?.loginId && d.account.loginId.toLowerCase().includes(search.toLowerCase()))
+    (d.account?.loginId && d.account.loginId.toLowerCase().includes(search.toLowerCase())) ||
+    (d.account?.email && d.account.email.toLowerCase().includes(search.toLowerCase())) ||
+    (d.email && d.email.toLowerCase().includes(search.toLowerCase()))
   );
 
   return (
@@ -253,6 +271,11 @@ export default function DoctorsPanel({ onMetricsSync }) {
                 {createdCredentials.loginId && (
                   <span>
                     Doctor ID: <strong className="font-mono text-teal-200">{createdCredentials.loginId}</strong>
+                  </span>
+                )}
+                {createdCredentials.email && (
+                  <span>
+                    Email: <strong className="font-mono text-sky-200">{createdCredentials.email}</strong>
                   </span>
                 )}
                 <span>
@@ -349,6 +372,21 @@ export default function DoctorsPanel({ onMetricsSync }) {
                     onChange={(e) => setForm({ ...form, mobile: e.target.value.replace(/[^\d+]/g, '') })}
                   />
                 </div>
+              </div>
+
+              <div className="min-w-0">
+                <label className="label">Doctor Email ID *</label>
+                <input
+                  className="input"
+                  type="email"
+                  placeholder="e.g. dr.priya@clinic.com"
+                  required
+                  value={form.email}
+                  onChange={(e) => setForm({ ...form, email: e.target.value })}
+                />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Used for Forgot Password verification &amp; password regeneration.
+                </p>
               </div>
 
               <div>
@@ -575,6 +613,11 @@ export default function DoctorsPanel({ onMetricsSync }) {
                           <span className="font-mono text-[10px] sm:text-xs text-slate-700 truncate max-w-full">
                             {d.account?.mobile || 'No mobile'}
                           </span>
+                          {(d.email || d.account?.email) && (
+                            <span className="text-[10px] sm:text-[11px] text-sky-700 font-medium truncate max-w-full">
+                              ✉ {d.email || d.account?.email}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -661,6 +704,17 @@ export default function DoctorsPanel({ onMetricsSync }) {
                     placeholder="e.g. DOC101"
                     value={credForm.loginId}
                     onChange={(e) => setCredForm({ ...credForm, loginId: e.target.value.replace(/\s+/g, '') })}
+                  />
+                </div>
+
+                <div>
+                  <label className="label">Doctor Email ID (for Password Recovery)</label>
+                  <input
+                    className="input"
+                    type="email"
+                    placeholder="e.g. dr.priya@clinic.com"
+                    value={credForm.email}
+                    onChange={(e) => setCredForm({ ...credForm, email: e.target.value })}
                   />
                 </div>
 

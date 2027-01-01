@@ -48,6 +48,7 @@ async function seedDoctorDashboardDemo() {
     where: { mobile: '+919000000007' },
     update: {
       role: 'DOCTOR',
+      email: existingVarun?.email || 'varun.khanna@arogyadisha.com',
       loginId: existingVarun?.loginId || 'DOC007',
       passwordHash: existingVarun?.passwordHash || defaultHash,
       verified: true,
@@ -55,6 +56,7 @@ async function seedDoctorDashboardDemo() {
     },
     create: {
       mobile: '+919000000007',
+      email: 'varun.khanna@arogyadisha.com',
       loginId: 'DOC007',
       passwordHash: defaultHash,
       role: 'DOCTOR',
@@ -73,11 +75,11 @@ async function seedDoctorDashboardDemo() {
       title: 'Dr.',
       firstName: 'Varun',
       lastName: 'Khanna',
-      email: 'varun.khanna@medicure.example',
+      email: 'varun.khanna@arogyadisha.com',
       sex: 'MALE',
       dob: new Date('1979-04-12'),
       address: 'B-42, Sushant Lok Phase 1',
-      clinicLocation: 'Medicure Ortho & Spine Clinic, Sector 15, Gurugram',
+      clinicLocation: 'ArogyaDisha Ortho & Spine Clinic, Sector 15, Gurugram',
       city: 'Gurugram',
       state: 'Haryana',
       fee: 600,
@@ -270,7 +272,7 @@ async function seedDoctorDashboardDemo() {
         mode: plan.mode,
         status: 'CONFIRMED',
         symptoms: 'Scheduled follow-up consultation.',
-        videoLink: plan.mode === 'VIDEO' ? `https://medicure.daily.co/medicure-seed-${slot.id.slice(0, 8)}` : null,
+        videoLink: plan.mode === 'VIDEO' ? `/consultation/seed-${slot.id.slice(0, 8)}` : null,
       },
     });
     // eslint-disable-next-line no-await-in-loop
@@ -283,7 +285,7 @@ async function seedDoctorDashboardDemo() {
 }
 
 async function main() {
-  console.log('Seeding Medicure Teleconsult...');
+  console.log('Seeding ArogyaDisha...');
 
   // ---- Admin account ----
   // Fixed platform admin credentials: UID 8101421053 / password Saha@123 (overridable via env).
@@ -434,8 +436,8 @@ async function main() {
     create: {
       key: 'policies',
       value: {
-        privacyPolicyUrl: 'https://medicure.example/privacy',
-        termsUrl: 'https://medicure.example/terms',
+        privacyPolicyUrl: 'https://arogyadisha.com/privacy',
+        termsUrl: 'https://arogyadisha.com/terms',
       },
     },
   });

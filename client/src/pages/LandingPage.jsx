@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import api from '../api/client';
+import api, { apiErrorMessage } from '../api/client';
 import { AnimatePresence, motion } from '../components/motion';
 import { useAuth } from '../context/AuthContext';
 import ArogyaDishaWordmark from '../components/ArogyaDishaWordmark';
@@ -565,17 +565,124 @@ export default function LandingPage() {
   const handleNextHeroSlide = () =>
     setHeroSlideIndex((prev) => (prev + 1) % HERO_SLIDES.length);
 
-  // Join ArogyaDisha Network Modal State
+  // Join ArogyaDisha Network Modal State & Category-Specific Metadata
+  const PARTNER_CATEGORY_CONFIG = useMemo(
+    () => ({
+      Doctor: {
+        nameLabel: 'Doctor Full Name *',
+        namePlaceholder: 'e.g. Dr. Amit Verma',
+        serviceLabel: 'Medical Speciality *',
+        serviceOptions: SPECIALITY_DIRECTORY.map((s) => s.name),
+        regLabel: 'NMC / State Medical Council Reg. No. *',
+        regPlaceholder: 'e.g. MCI-48219 / WBMC-20411',
+        showExperience: true,
+      },
+      'Hospital / Clinic': {
+        nameLabel: 'Hospital / Clinic Name *',
+        namePlaceholder: 'e.g. Sunrise Multi-Speciality Hospital',
+        serviceLabel: 'Facility Type *',
+        serviceOptions: [
+          'Multi-Speciality Hospital',
+          'Clinic / Polyclinic',
+          'Nursing Home',
+          'Maternity & Child Care',
+          'Daycare Surgical Centre',
+        ],
+        regLabel: 'Clinical Establishment / NABH Reg. No. *',
+        regPlaceholder: 'e.g. CEA-WB-2026-104',
+        showExperience: false,
+      },
+      'Diagnostic Centre': {
+        nameLabel: 'Diagnostic Centre / Lab Name *',
+        namePlaceholder: 'e.g. Precision Diagnostics & Imaging',
+        serviceLabel: 'Diagnostic Services *',
+        serviceOptions: [
+          'Full Pathology & Blood Tests',
+          'Radiology & Imaging (X-Ray / MRI / CT)',
+          'Pathology + Imaging Centre',
+          'Home Sample Collection Lab',
+        ],
+        regLabel: 'NABL / Clinical Lab Reg. No. *',
+        regPlaceholder: 'e.g. NABL-MC-3412',
+        showExperience: false,
+      },
+      'Pharmacy Partner': {
+        nameLabel: 'Pharmacy / Medical Store Name *',
+        namePlaceholder: 'e.g. CarePlus Medicos',
+        serviceLabel: 'Pharmacy Service Type *',
+        serviceOptions: [
+          'Retail Pharmacy & Home Delivery',
+          '24×7 Emergency Pharmacy',
+          'Hospital Pharmacy',
+          'Generic & Chronic Care Medicines',
+        ],
+        regLabel: 'Drug License No. *',
+        regPlaceholder: 'e.g. DL-20B-21B-4821',
+        showExperience: false,
+      },
+      'Ambulance Partner': {
+        nameLabel: 'Ambulance Service / Operator Name *',
+        namePlaceholder: 'e.g. RapidCare Ambulance Services',
+        serviceLabel: 'Ambulance Fleet Type *',
+        serviceOptions: [
+          '24×7 Emergency Multi-Fleet',
+          'Basic Life Support (BLS)',
+          'Advanced Life Support (ALS / ICU)',
+          'Patient Transport Vehicle',
+        ],
+        regLabel: 'RTO / Ambulance Permit No. *',
+        regPlaceholder: 'e.g. WB-02-AMB-8821',
+        showExperience: false,
+      },
+      'Home Healthcare': {
+        nameLabel: 'Home Healthcare Agency / Provider *',
+        namePlaceholder: 'e.g. Arogya Home Nursing Care',
+        serviceLabel: 'Primary Home Care Service *',
+        serviceOptions: [
+          'Home Nursing & Post-Op Care',
+          'Elderly & Attendant Care',
+          'Home Physiotherapy',
+          'ICU Setup at Home',
+        ],
+        regLabel: 'Agency Registration / License No. *',
+        regPlaceholder: 'e.g. HHC-REG-9021',
+        showExperience: false,
+      },
+      'Healthcare Partner': {
+        nameLabel: 'Organization / Partner Name *',
+        namePlaceholder: 'e.g. Lifeline Health Services',
+        serviceLabel: 'Partnership Area *',
+        serviceOptions: [
+          'Health Insurance / TPA Assistance',
+          'Blood Bank & Donor Network',
+          'Corporate Wellness & Preventive Care',
+          'Medical Equipment & Support',
+        ],
+        regLabel: 'Organization Reg. / License No. *',
+        regPlaceholder: 'e.g. ORG-REG-2026',
+        showExperience: false,
+      },
+    }),
+    []
+  );
+
   const [networkModalOpen, setNetworkModalOpen] = useState(false);
-  const [networkSubmitted, setNetworkSubmitted] = useState(false);
+  const [networkSubmitting, setNetworkSubmitting] = useState(false);
+  const [networkError, setNetworkError] = useState('');
+  const [networkSubmittedApp, setNetworkSubmittedApp] = useState(null);
   const [networkForm, setNetworkForm] = useState({
     partnerType: 'Doctor',
     name: '',
+    email: '',
     speciality: 'General Medicine',
     registrationNo: '',
     mobile: '',
     city: '',
+    state: '',
+    experienceYrs: '',
+    notes: '',
   });
+  const activePartnerMeta = PARTNER_CATEGORY_CONFIG[networkForm.partnerType] || PARTNER_CATEGORY_CONFIG.Doctor;
 
   const isAuthenticated = Boolean(account && account.acceptedPolicy);
 
@@ -817,23 +924,100 @@ export default function LandingPage() {
       'Healthcare Partner': 'Healthcare Partner',
     };
     const partnerType = PARTNER_TYPE_MAP[rawPartnerType] || 'Healthcare Partner';
+    const meta = PARTNER_CATEGORY_CONFIG[partnerType] || PARTNER_CATEGORY_CONFIG.Doctor;
     setMobileNavOpen(false);
     setLoginDropdownOpen(false);
-    setNetworkSubmitted(false);
+    setNetworkError('');
+    setNetworkSubmittedApp(null);
     setNetworkForm({
       partnerType,
       name: '',
-      speciality: 'General Medicine',
+      email: '',
+      speciality: meta.serviceOptions[0] || '',
       registrationNo: '',
       mobile: '',
       city: '',
+      state: '',
+      experienceYrs: '',
+      notes: '',
     });
     setNetworkModalOpen(true);
   };
 
-  const handleNetworkSubmit = (e) => {
+  const selectPartnerType = (nextType) => {
+    const meta = PARTNER_CATEGORY_CONFIG[nextType] || PARTNER_CATEGORY_CONFIG.Doctor;
+    setNetworkError('');
+    setNetworkForm((f) => ({
+      ...f,
+      partnerType: nextType,
+      speciality: meta.serviceOptions[0] || '',
+      experienceYrs: meta.showExperience ? f.experienceYrs : '',
+    }));
+  };
+
+  const handleNetworkSubmit = async (e) => {
     e.preventDefault();
-    setNetworkSubmitted(true);
+    setNetworkError('');
+
+    const cleanName = networkForm.name.trim();
+    const cleanEmail = networkForm.email.trim().toLowerCase();
+    const digits = networkForm.mobile.replace(/[^\d]/g, '').replace(/^0+/, '');
+    const mobile10 = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
+    const cleanReg = networkForm.registrationNo.trim();
+    const cleanCity = networkForm.city.trim();
+
+    if (cleanName.length < 2) {
+      setNetworkError('Please enter a valid full name or organization name.');
+      return;
+    }
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      setNetworkError('Please enter a valid email address so our onboarding team can reach you.');
+      return;
+    }
+    if (mobile10.length !== 10) {
+      setNetworkError('Please enter a valid 10-digit mobile number.');
+      return;
+    }
+    if (cleanReg.length < 3) {
+      setNetworkError('Please enter a valid registration or license number.');
+      return;
+    }
+    if (cleanCity.length < 2) {
+      setNetworkError('Please enter your city or service location.');
+      return;
+    }
+
+    setNetworkSubmitting(true);
+    try {
+      const res = await api.post('/network/apply', {
+        partnerType: networkForm.partnerType,
+        name: cleanName,
+        email: cleanEmail,
+        mobile: `+91${mobile10}`,
+        speciality: networkForm.speciality,
+        registrationNo: cleanReg,
+        city: cleanCity,
+        state: networkForm.state.trim() || undefined,
+        experienceYrs:
+          networkForm.partnerType === 'Doctor' && networkForm.experienceYrs !== ''
+            ? Number(networkForm.experienceYrs)
+            : undefined,
+        notes: networkForm.notes.trim() || undefined,
+      });
+      setNetworkSubmittedApp(res.data?.application || {
+        reference: 'AD-NET-PENDING',
+        partnerType: networkForm.partnerType,
+        name: cleanName,
+        email: cleanEmail,
+        mobile: `+91${mobile10}`,
+        registrationNo: cleanReg,
+        city: cleanCity,
+      });
+    } catch (err) {
+      setNetworkError(apiErrorMessage(err));
+    } finally {
+      setNetworkSubmitting(false);
+    }
   };
 
   const goToPatientRoute = (path) => {
@@ -2930,7 +3114,7 @@ export default function LandingPage() {
                     <div
                       key={s.num}
                       className={`flex items-center gap-2 rounded-xl px-2.5 py-1.5 border ${
-                        (!networkSubmitted && idx === 0) || (networkSubmitted && idx <= 1)
+                        (!networkSubmittedApp && idx === 0) || (networkSubmittedApp && idx <= 1)
                           ? 'bg-white/15 border-sky-300/40 text-white font-semibold'
                           : 'bg-white/[0.05] border-white/10 text-sky-200/75'
                       }`}
@@ -2944,7 +3128,7 @@ export default function LandingPage() {
 
               {/* Scrollable Modal Body */}
               <div className="p-5 sm:p-7 overflow-y-auto">
-                {networkSubmitted ? (
+                {networkSubmittedApp ? (
                   <motion.div
                     initial={{ opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -2954,7 +3138,7 @@ export default function LandingPage() {
                       initial={{ scale: 0.6 }}
                       animate={{ scale: 1 }}
                       transition={{ type: 'spring', stiffness: 320, damping: 20 }}
-                      className="mx-auto h-16 w-16 rounded-2xl bg-sky-50 border border-sky-200 text-sky-700 flex items-center justify-center shadow-sm"
+                      className="mx-auto h-16 w-16 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shadow-sm"
                     >
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="w-8 h-8">
                         <path d="M20 6 9 17l-5-5" />
@@ -2962,11 +3146,14 @@ export default function LandingPage() {
                     </motion.div>
 
                     <div className="space-y-1.5 max-w-md mx-auto">
+                      <span className="inline-block rounded-full bg-sky-100 border border-sky-200 px-3 py-0.5 font-mono text-xs font-bold text-sky-900">
+                        Ref: {networkSubmittedApp.reference}
+                      </span>
                       <h4 className="text-xl font-bold text-slate-900 font-display">
-                        Partner Application Submitted
+                        Partner Application Received
                       </h4>
                       <p className="text-sm text-slate-600 leading-relaxed">
-                        Thank you, <strong className="text-slate-900">{networkForm.name}</strong>. Our ArogyaDisha onboarding team will verify your credentials and reach out shortly.
+                        Thank you, <strong className="text-slate-900">{networkSubmittedApp.name}</strong>. Your application is queued for our ArogyaDisha admin team. We will verify your credentials and contact you on <strong className="text-slate-800">{networkSubmittedApp.email}</strong>.
                       </p>
                     </div>
 
@@ -2974,19 +3161,25 @@ export default function LandingPage() {
                     <div className="max-w-md mx-auto rounded-2xl bg-sky-50/75 border border-sky-200/80 p-4 text-left grid grid-cols-2 gap-3 text-xs">
                       <div>
                         <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">Category</span>
-                        <span className="font-bold text-slate-900">{networkForm.partnerType}</span>
+                        <span className="font-bold text-slate-900">{networkSubmittedApp.partnerType}</span>
                       </div>
                       <div>
                         <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">Mobile</span>
-                        <span className="font-bold text-slate-900">{networkForm.mobile}</span>
+                        <span className="font-mono font-bold text-slate-900">{networkSubmittedApp.mobile}</span>
+                      </div>
+                      <div className="col-span-2">
+                        <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">Email</span>
+                        <span className="font-semibold text-sky-800 break-all">{networkSubmittedApp.email}</span>
                       </div>
                       <div>
                         <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">Registration No.</span>
-                        <span className="font-semibold text-sky-800">{networkForm.registrationNo}</span>
+                        <span className="font-semibold text-slate-900">{networkSubmittedApp.registrationNo}</span>
                       </div>
                       <div>
                         <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">City</span>
-                        <span className="font-semibold text-slate-800">{networkForm.city || 'Not specified'}</span>
+                        <span className="font-semibold text-slate-800">
+                          {[networkSubmittedApp.city, networkSubmittedApp.state].filter(Boolean).join(', ')}
+                        </span>
                       </div>
                     </div>
 
@@ -2998,20 +3191,37 @@ export default function LandingPage() {
                       >
                         Done
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNetworkModalOpen(false);
-                          goToRoleLogin('doctor');
-                        }}
-                        className="min-h-[44px] rounded-xl border border-slate-200 bg-white hover:bg-sky-50 hover:border-sky-300 text-slate-800 hover:text-sky-900 px-5 py-2.5 text-sm font-semibold transition-colors cursor-pointer"
-                      >
-                        Doctor Portal Sign In &rarr;
-                      </button>
+                      {networkSubmittedApp.partnerType === 'Doctor' ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNetworkModalOpen(false);
+                            goToRoleLogin('doctor');
+                          }}
+                          className="min-h-[44px] rounded-xl border border-slate-200 bg-white hover:bg-sky-50 hover:border-sky-300 text-slate-800 hover:text-sky-900 px-5 py-2.5 text-sm font-semibold transition-colors cursor-pointer"
+                        >
+                          Doctor Portal Sign In &rarr;
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openNetworkModal(networkSubmittedApp.partnerType)}
+                          className="min-h-[44px] rounded-xl border border-slate-200 bg-white hover:bg-sky-50 hover:border-sky-300 text-slate-800 hover:text-sky-900 px-5 py-2.5 text-sm font-semibold transition-colors cursor-pointer"
+                        >
+                          Submit Another Request
+                        </button>
+                      )}
                     </div>
                   </motion.div>
                 ) : (
-                  <form onSubmit={handleNetworkSubmit} className="space-y-5">
+                  <form onSubmit={handleNetworkSubmit} className="space-y-4">
+                    {networkError && (
+                      <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs sm:text-sm font-medium text-rose-700 flex items-start gap-2">
+                        <span className="shrink-0">⚠️</span>
+                        <span>{networkError}</span>
+                      </div>
+                    )}
+
                     {/* Interactive Visual Partner Category Selector */}
                     <div className="space-y-2">
                       <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
@@ -3032,7 +3242,7 @@ export default function LandingPage() {
                             <button
                               key={cat.label}
                               type="button"
-                              onClick={() => setNetworkForm((f) => ({ ...f, partnerType: cat.label }))}
+                              onClick={() => selectPartnerType(cat.label)}
                               className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
                                 active
                                   ? 'bg-sky-700 text-white border-sky-700 shadow-sm'
@@ -3053,30 +3263,26 @@ export default function LandingPage() {
                     <div className="rounded-2xl bg-sky-50/50 border border-sky-100 p-4 sm:p-5 space-y-3.5">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                         <div>
-                          <label className="label text-slate-700">
-                            {networkForm.partnerType === 'Doctor' ? 'Doctor Full Name *' : 'Facility / Partner Name *'}
-                          </label>
+                          <label className="label text-slate-700">{activePartnerMeta.nameLabel}</label>
                           <input
                             type="text"
                             required
                             className="input bg-white text-sm py-2.5 rounded-xl border-slate-200 focus:border-sky-500"
-                            placeholder={
-                              networkForm.partnerType === 'Doctor' ? 'e.g. Dr. Amit Verma' : 'e.g. Apex Healthcare Centre'
-                            }
+                            placeholder={activePartnerMeta.namePlaceholder}
                             value={networkForm.name}
                             onChange={(e) => setNetworkForm((f) => ({ ...f, name: e.target.value }))}
                           />
                         </div>
                         <div>
-                          <label className="label text-slate-700">Primary Speciality / Service</label>
+                          <label className="label text-slate-700">{activePartnerMeta.serviceLabel}</label>
                           <select
                             className="input bg-white text-sm py-2.5 rounded-xl border-slate-200 focus:border-sky-500"
                             value={networkForm.speciality}
                             onChange={(e) => setNetworkForm((f) => ({ ...f, speciality: e.target.value }))}
                           >
-                            {SPECIALITY_DIRECTORY.map((s) => (
-                              <option key={s.name} value={s.name}>
-                                {s.name}
+                            {activePartnerMeta.serviceOptions.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
                               </option>
                             ))}
                           </select>
@@ -3085,64 +3291,144 @@ export default function LandingPage() {
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                         <div>
-                          <label className="label text-slate-700">Registration / License No. *</label>
+                          <label className="label text-slate-700">Email Address *</label>
                           <input
-                            type="text"
+                            type="email"
                             required
+                            autoComplete="email"
                             className="input bg-white text-sm py-2.5 rounded-xl border-slate-200 focus:border-sky-500"
-                            placeholder="e.g. MCI-48219 / WB-LAB-104"
-                            value={networkForm.registrationNo}
-                            onChange={(e) => setNetworkForm((f) => ({ ...f, registrationNo: e.target.value }))}
+                            placeholder={networkForm.partnerType === 'Doctor' ? 'e.g. dr.amit@clinic.com' : 'e.g. contact@organization.com'}
+                            value={networkForm.email}
+                            onChange={(e) => setNetworkForm((f) => ({ ...f, email: e.target.value }))}
                           />
                         </div>
                         <div>
                           <label className="label text-slate-700">Mobile Number *</label>
+                          <div className="flex rounded-xl bg-white border border-slate-200 overflow-hidden focus-within:ring-2 focus-within:ring-sky-500/20 focus-within:border-sky-500 transition-all">
+                            <div className="flex items-center px-3 bg-sky-50/80 text-xs font-bold text-sky-900 border-r border-slate-200 select-none shrink-0">
+                              +91
+                            </div>
+                            <input
+                              type="tel"
+                              maxLength={10}
+                              required
+                              className="min-w-0 w-full flex-1 bg-transparent px-3 py-2.5 text-sm font-medium text-slate-900 focus:outline-none placeholder:text-slate-400"
+                              placeholder="10-digit mobile number"
+                              value={networkForm.mobile}
+                              onChange={(e) =>
+                                setNetworkForm((f) => ({
+                                  ...f,
+                                  mobile: e.target.value.replace(/[^\d]/g, '').slice(0, 10),
+                                }))
+                              }
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className={`grid grid-cols-1 ${activePartnerMeta.showExperience ? 'sm:grid-cols-2' : ''} gap-3.5`}>
+                        <div>
+                          <label className="label text-slate-700">{activePartnerMeta.regLabel}</label>
                           <input
-                            type="tel"
+                            type="text"
                             required
                             className="input bg-white text-sm py-2.5 rounded-xl border-slate-200 focus:border-sky-500"
-                            placeholder="10-digit mobile number"
-                            value={networkForm.mobile}
-                            onChange={(e) => setNetworkForm((f) => ({ ...f, mobile: e.target.value }))}
+                            placeholder={activePartnerMeta.regPlaceholder}
+                            value={networkForm.registrationNo}
+                            onChange={(e) => setNetworkForm((f) => ({ ...f, registrationNo: e.target.value }))}
+                          />
+                        </div>
+                        {activePartnerMeta.showExperience && (
+                          <div>
+                            <label className="label text-slate-700">Years of Experience</label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={80}
+                              className="input bg-white text-sm py-2.5 rounded-xl border-slate-200 focus:border-sky-500"
+                              placeholder="e.g. 8"
+                              value={networkForm.experienceYrs}
+                              onChange={(e) => setNetworkForm((f) => ({ ...f, experienceYrs: e.target.value }))}
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        <div>
+                          <label className="label text-slate-700">City / Location *</label>
+                          <input
+                            type="text"
+                            required
+                            className="input bg-white text-sm py-2.5 rounded-xl border-slate-200 focus:border-sky-500"
+                            placeholder="e.g. Kolkata, Bengaluru, Mumbai"
+                            value={networkForm.city}
+                            onChange={(e) => setNetworkForm((f) => ({ ...f, city: e.target.value }))}
+                          />
+                        </div>
+                        <div>
+                          <label className="label text-slate-700">State</label>
+                          <input
+                            type="text"
+                            className="input bg-white text-sm py-2.5 rounded-xl border-slate-200 focus:border-sky-500"
+                            placeholder="e.g. West Bengal"
+                            value={networkForm.state}
+                            onChange={(e) => setNetworkForm((f) => ({ ...f, state: e.target.value }))}
                           />
                         </div>
                       </div>
 
                       <div>
-                        <label className="label text-slate-700">City / Location</label>
-                        <input
-                          type="text"
-                          className="input bg-white text-sm py-2.5 rounded-xl border-slate-200 focus:border-sky-500"
-                          placeholder="e.g. Kolkata, Bengaluru, Mumbai"
-                          value={networkForm.city}
-                          onChange={(e) => setNetworkForm((f) => ({ ...f, city: e.target.value }))}
+                        <label className="label text-slate-700">Additional Details (Optional)</label>
+                        <textarea
+                          rows={2}
+                          maxLength={500}
+                          className="input bg-white text-sm py-2 rounded-xl border-slate-200 focus:border-sky-500 resize-none"
+                          placeholder={
+                            networkForm.partnerType === 'Doctor'
+                              ? 'Qualifications (MBBS, MD/MS), clinic timings, or languages spoken...'
+                              : 'Facility address, operating hours, or key services offered...'
+                          }
+                          value={networkForm.notes}
+                          onChange={(e) => setNetworkForm((f) => ({ ...f, notes: e.target.value }))}
                         />
                       </div>
                     </div>
 
                     {/* Trust Footer & Submit Action */}
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNetworkModalOpen(false);
-                          goToRoleLogin('doctor');
-                        }}
-                        className="text-xs font-semibold text-sky-700 hover:text-sky-900 hover:underline cursor-pointer text-left"
-                      >
-                        Already have a Doctor ID? Sign in &rarr;
-                      </button>
+                      {networkForm.partnerType === 'Doctor' ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNetworkModalOpen(false);
+                            goToRoleLogin('doctor');
+                          }}
+                          className="text-xs font-semibold text-sky-700 hover:text-sky-900 hover:underline cursor-pointer text-left"
+                        >
+                          Already have a Doctor ID? Sign in &rarr;
+                        </button>
+                      ) : (
+                        <span className="text-xs text-slate-500">
+                          Verified by ArogyaDisha Admin within 24–48 hours.
+                        </span>
+                      )}
 
                       <button
                         type="submit"
-                        className="group/btn relative overflow-hidden w-full sm:w-auto min-h-[46px] rounded-xl bg-sky-700 hover:bg-sky-800 text-white px-6 py-2.5 text-sm font-semibold shadow-sm hover:shadow-md transition-all active:scale-[0.98] cursor-pointer inline-flex items-center justify-center gap-2"
+                        disabled={networkSubmitting}
+                        className="group/btn relative overflow-hidden w-full sm:w-auto min-h-[46px] rounded-xl bg-sky-700 hover:bg-sky-800 disabled:opacity-60 text-white px-6 py-2.5 text-sm font-semibold shadow-sm hover:shadow-md transition-all active:scale-[0.98] cursor-pointer inline-flex items-center justify-center gap-2"
                       >
                         <span
                           aria-hidden="true"
                           className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/25 to-transparent group-hover/btn:translate-x-[320%] transition-transform duration-700 ease-out"
                         />
-                        <span className="relative z-10">Submit Partner Request</span>
-                        <span className="relative z-10 inline-block group-hover/btn:translate-x-0.5 transition-transform">&rarr;</span>
+                        <span className="relative z-10">
+                          {networkSubmitting ? 'Submitting Request…' : 'Submit Partner Request'}
+                        </span>
+                        {!networkSubmitting && (
+                          <span className="relative z-10 inline-block group-hover/btn:translate-x-0.5 transition-transform">&rarr;</span>
+                        )}
                       </button>
                     </div>
                   </form>

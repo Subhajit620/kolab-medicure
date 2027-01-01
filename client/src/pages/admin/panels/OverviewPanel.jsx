@@ -40,6 +40,7 @@ export default function OverviewPanel({ onNavigate, onMetricsSync }) {
         api.get('/admin/payments'),
         api.get('/admin/prescriptions'),
         api.get('/admin/promo-codes'),
+        api.get('/admin/partner-applications'),
       ]);
 
       const next = {
@@ -50,6 +51,8 @@ export default function OverviewPanel({ onNavigate, onMetricsSync }) {
         prescriptions: results[4].status === 'fulfilled' ? results[4].value.data.prescriptions || [] : [],
         promoCodes: results[5].status === 'fulfilled' ? results[5].value.data.promoCodes || [] : [],
       };
+      const pendingPartnerApps =
+        results[6].status === 'fulfilled' ? Number(results[6].value.data.pendingCount || 0) : undefined;
       setData(next);
 
       metricsSyncRef.current?.({
@@ -59,6 +62,7 @@ export default function OverviewPanel({ onNavigate, onMetricsSync }) {
         prescriptions: next.prescriptions.length,
         payments: next.payments.length,
         promos: next.promoCodes.filter((p) => p.active).length,
+        ...(pendingPartnerApps !== undefined ? { partnerApps: pendingPartnerApps } : {}),
       });
 
       if (isManual) toastRef.current?.success('Operations dashboard refreshed.');
@@ -136,10 +140,10 @@ export default function OverviewPanel({ onNavigate, onMetricsSync }) {
       icon: 'M7 3v3M17 3v3M4 8h16M5 6h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z',
     },
     {
-      key: 'patients',
+      key: 'all-patients',
       label: 'Registered Patients',
       value: data.patients.length,
-      sub: 'Family & individual profiles',
+      sub: 'View all family & individual profiles',
       accent: 'from-indigo-600 to-sky-600',
       iconBg: 'bg-indigo-50 text-indigo-700 border-indigo-100',
       icon: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z',

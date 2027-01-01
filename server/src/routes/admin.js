@@ -2,7 +2,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const prisma = require('../db/prisma');
 const env = require('../config/env');
-const { requireAuth, requireRole, revokedSessionPrefix } = require('../middleware/auth');
+const { requireAuth, requireRole, revokedSessionPrefix, passwordChangedPrefix, markPasswordChanged } = require('../middleware/auth');
 const {
   broadcastSlotChange,
   endConsultationRoom,
@@ -15,14 +15,11 @@ const { reconcileCancelledRefund, cancellationResponse } = require('../utils/can
 const { computeAge } = require('../utils/age');
 const { serialize } = require('./appointments');
 const { normalizeMobile, isValidMobile } = require('../utils/mobile');
-const { consultationPath } = require('../utils/consultationAccess');
+const { normalizeEmail, isValidEmail } = require('../utils/email');
+const { consultationPath, formatMeetingUrl } = require('../utils/consultationAccess');
 const { cancelAppointment } = require('../utils/appointmentTransitions');
-const {
-  sendAppointmentConfirmation,
-  sendDoctorAppointmentNotification,
-  formatMeetingUrl,
-} = require('../integrations/whatsapp');
 const { ensureBookingConfirmationMessages } = require('../utils/appointmentMessages');
+const { PARTNER_APP_PREFIX } = require('./network');
 
 const router = express.Router();
 router.use(requireAuth, requireRole('ADMIN'));
@@ -76,6 +73,7 @@ router.post('/doctors', async (req, res, next) => {
   try {
     const {
       mobile: rawMobile,
+      email: rawEmail,
       loginId: rawLoginId,
       password: rawPassword,
       name,
@@ -112,6 +110,11 @@ router.post('/doctors', async (req, res, next) => {
       throw new ApiError(400, 'A valid mobile number is required to register a doctor for login access', 'INVALID_MOBILE');
     }
 
+    const cleanEmail = typeof rawEmail === 'string' && rawEmail.trim() ? normalizeEmail(rawEmail) : null;
+    if (cleanEmail && !isValidEmail(cleanEmail)) {
+      throw new ApiError(400, 'Please enter a valid doctor email address', 'INVALID_EMAIL');
+    }
+
     const cleanLoginId = typeof rawLoginId === 'string' && rawLoginId.trim() ? rawLoginId.trim() : null;
     if (cleanLoginId && (cleanLoginId.length < 3 || cleanLoginId.length > 50 || /\s/.test(cleanLoginId))) {
       throw new ApiError(400, 'Doctor Login ID must be 3–50 characters with no spaces', 'INVALID_LOGIN_ID');
@@ -140,12 +143,29 @@ router.post('/doctors', async (req, res, next) => {
           throw new ApiError(409, `Doctor Login ID "${cleanLoginId}" is already in use`, 'LOGIN_ID_TAKEN');
         }
       }
+      if (cleanEmail) {
+        const emailConflict = await tx.account.findFirst({
+          where: { email: { equals: cleanEmail, mode: 'insensitive' } },
+        });
+        if (emailConflict && emailConflict.mobile !== mobile) {
+          throw new ApiError(409, `Email "${cleanEmail}" is already linked to another account`, 'EMAIL_TAKEN');
+        }
+      }
 
       let account = await tx.account.findUnique({ where: { mobile } });
       if (account) {
+        if (account.role === 'ADMIN') {
+          throw new ApiError(403, 'This mobile number belongs to an administrator account and cannot be onboarded as a doctor', 'RESERVED_ADMIN_MOBILE');
+        }
         const existingDoctor = await tx.doctor.findUnique({ where: { accountId: account.id } });
         if (existingDoctor) {
           throw new ApiError(400, 'A doctor profile is already registered with this mobile number', 'DOCTOR_ALREADY_EXISTS');
+        }
+        if (account.role === 'PATIENT') {
+          const patientCount = await tx.patient.count({ where: { accountId: account.id } });
+          if (account.passwordHash || patientCount > 0) {
+            throw new ApiError(409, 'This mobile number is already registered to a patient account. Please use a separate mobile number for the doctor.', 'PATIENT_ACCOUNT_EXISTS');
+          }
         }
         account = await tx.account.update({
           where: { id: account.id },
@@ -153,6 +173,7 @@ router.post('/doctors', async (req, res, next) => {
             role: 'DOCTOR',
             verified: true,
             acceptedPolicyAt: account.acceptedPolicyAt || new Date(),
+            ...(cleanEmail ? { email: cleanEmail } : {}),
             ...(cleanLoginId ? { loginId: cleanLoginId } : {}),
             ...(passwordHash ? { passwordHash } : {}),
           },
@@ -161,6 +182,7 @@ router.post('/doctors', async (req, res, next) => {
         account = await tx.account.create({
           data: {
             mobile,
+            email: cleanEmail,
             loginId: cleanLoginId,
             passwordHash,
             role: 'DOCTOR',
@@ -174,6 +196,7 @@ router.post('/doctors', async (req, res, next) => {
         data: {
           accountId: account.id,
           name: String(name).trim(),
+          email: cleanEmail,
           specialityId,
           fee: parsedFee,
           clinicFee: parsedClinicFee,
@@ -199,7 +222,7 @@ router.post('/doctors', async (req, res, next) => {
 
 router.put('/doctors/:id/credentials', async (req, res, next) => {
   try {
-    const { loginId: rawLoginId, password: rawPassword } = req.body || {};
+    const { loginId: rawLoginId, email: rawEmail, password: rawPassword } = req.body || {};
     const doctor = await prisma.doctor.findUnique({
       where: { id: req.params.id },
       include: { speciality: true, account: true },
@@ -209,6 +232,27 @@ router.put('/doctors/:id/credentials', async (req, res, next) => {
     }
 
     const updates = {};
+    let doctorEmailUpdate;
+    if (rawEmail !== undefined) {
+      const cleanEmail = typeof rawEmail === 'string' && rawEmail.trim() ? normalizeEmail(rawEmail) : null;
+      if (cleanEmail && !isValidEmail(cleanEmail)) {
+        throw new ApiError(400, 'Please enter a valid doctor email address', 'INVALID_EMAIL');
+      }
+      if (cleanEmail) {
+        const conflict = await prisma.account.findFirst({
+          where: {
+            email: { equals: cleanEmail, mode: 'insensitive' },
+            id: { not: doctor.accountId },
+          },
+        });
+        if (conflict) {
+          throw new ApiError(409, `Email "${cleanEmail}" is already linked to another account`, 'EMAIL_TAKEN');
+        }
+      }
+      updates.email = cleanEmail;
+      doctorEmailUpdate = cleanEmail;
+    }
+
     if (rawLoginId !== undefined) {
       const cleanLoginId = typeof rawLoginId === 'string' && rawLoginId.trim() ? rawLoginId.trim() : null;
       if (cleanLoginId && (cleanLoginId.length < 3 || cleanLoginId.length > 50 || /\s/.test(cleanLoginId))) {
@@ -241,13 +285,32 @@ router.put('/doctors/:id/credentials', async (req, res, next) => {
     }
 
     if (Object.keys(updates).length === 0) {
-      throw new ApiError(400, 'Provide a Login ID or new Password to update', 'NOTHING_TO_UPDATE');
+      throw new ApiError(400, 'Provide a Login ID, Email, or new Password to update', 'NOTHING_TO_UPDATE');
     }
 
-    await prisma.account.update({
-      where: { id: doctor.accountId },
-      data: updates,
+    await prisma.$transaction(async (tx) => {
+      await tx.account.update({
+        where: { id: doctor.accountId },
+        data: updates,
+      });
+      if (doctorEmailUpdate !== undefined) {
+        await tx.doctor.update({
+          where: { id: doctor.id },
+          data: { email: doctorEmailUpdate },
+        });
+      }
+      if (updates.passwordHash) {
+        await markPasswordChanged(doctor.accountId, tx);
+      }
     });
+
+    if (updates.passwordHash) {
+      try {
+        disconnectAccountConsultations(doctor.accountId);
+      } catch {
+        // ignore if socket server is not initialized
+      }
+    }
 
     const refreshed = await prisma.doctor.findUnique({
       where: { id: doctor.id },
@@ -257,6 +320,7 @@ router.put('/doctors/:id/credentials', async (req, res, next) => {
     await audit(req.account.id, 'DOCTOR_CREDENTIALS_UPDATED', {
       doctorId: doctor.id,
       loginIdUpdated: updates.loginId !== undefined,
+      emailUpdated: updates.email !== undefined,
       passwordUpdated: Boolean(updates.passwordHash),
     });
 
@@ -532,22 +596,52 @@ async function createOrFindPatientByAdmin(payload, adminAccountId) {
     throw new ApiError(400, 'Invalid date of birth', 'INVALID_DOB');
   }
 
+  const cleanEmail = typeof email === 'string' && email.trim() ? normalizeEmail(email) : null;
+  if (cleanEmail && !isValidEmail(cleanEmail)) {
+    throw new ApiError(400, 'Please enter a valid email address for the patient', 'INVALID_EMAIL');
+  }
+
   let account = await prisma.account.findUnique({ where: { mobile } });
+  if (account && account.role !== 'PATIENT') {
+    throw new ApiError(400, 'This mobile number belongs to a doctor or admin account', 'INVALID_TARGET_ACCOUNT');
+  }
   if (!account) {
+    let accountEmail = null;
+    if (cleanEmail) {
+      const emailConflict = await prisma.account.findFirst({
+        where: { email: { equals: cleanEmail, mode: 'insensitive' } },
+      });
+      if (emailConflict) {
+        throw new ApiError(409, `Email "${cleanEmail}" is already linked to another account`, 'EMAIL_TAKEN');
+      }
+      accountEmail = cleanEmail;
+    }
     account = await prisma.account.create({
       data: {
         mobile,
+        email: accountEmail,
         role: 'PATIENT',
         verified: true,
         acceptedPolicyAt: new Date(),
       },
     });
-  } else if (!account.verified || !account.acceptedPolicyAt) {
+  } else if (!account.verified || !account.acceptedPolicyAt || (!account.email && cleanEmail)) {
+    let nextEmail;
+    if (!account.email && cleanEmail) {
+      const emailConflict = await prisma.account.findFirst({
+        where: { email: { equals: cleanEmail, mode: 'insensitive' }, id: { not: account.id } },
+      });
+      if (emailConflict) {
+        throw new ApiError(409, `Email "${cleanEmail}" is already linked to another account`, 'EMAIL_TAKEN');
+      }
+      nextEmail = cleanEmail;
+    }
     account = await prisma.account.update({
       where: { id: account.id },
       data: {
         verified: true,
         acceptedPolicyAt: account.acceptedPolicyAt || new Date(),
+        ...(nextEmail ? { email: nextEmail } : {}),
       },
     });
   }
@@ -570,7 +664,7 @@ async function createOrFindPatientByAdmin(payload, adminAccountId) {
       data: {
         name: String(name).trim(),
         mobile,
-        email: email ? String(email).trim() : placeholderOrMatch.email,
+        email: cleanEmail || placeholderOrMatch.email,
         dob: dobDate,
         gender: validGender,
         city: city ? String(city).trim() : placeholderOrMatch.city,
@@ -583,7 +677,7 @@ async function createOrFindPatientByAdmin(payload, adminAccountId) {
         accountId: account.id,
         name: String(name).trim(),
         mobile,
-        email: email ? String(email).trim() : null,
+        email: cleanEmail || null,
         dob: dobDate,
         gender: validGender,
         city: city ? String(city).trim() : null,
@@ -616,7 +710,11 @@ router.get('/patients', async (req, res, next) => {
           OR: [
             { name: { contains: String(q), mode: 'insensitive' } },
             { mobile: { contains: String(q) } },
+            { email: { contains: String(q), mode: 'insensitive' } },
+            { city: { contains: String(q), mode: 'insensitive' } },
+            { state: { contains: String(q), mode: 'insensitive' } },
             { account: { mobile: { contains: String(q) } } },
+            { account: { email: { contains: String(q), mode: 'insensitive' } } },
           ],
         }
       : {};
@@ -624,20 +722,32 @@ router.get('/patients', async (req, res, next) => {
     const patients = await prisma.patient.findMany({
       where,
       include: {
-        account: { select: { id: true, mobile: true, role: true } },
+        account: {
+          select: {
+            id: true,
+            mobile: true,
+            email: true,
+            role: true,
+            verified: true,
+            passwordHash: true,
+          },
+        },
         _count: { select: { appointments: true } },
       },
       orderBy: { createdAt: 'desc' },
-      take: 200,
     });
 
     res.json({
+      total: patients.length,
       patients: patients.map((p) => ({
         id: p.id,
         accountId: p.accountId,
         name: p.name,
         mobile: p.mobile || p.account?.mobile || '',
-        email: p.email,
+        email: p.email || p.account?.email || null,
+        accountEmail: p.account?.email || null,
+        verified: Boolean(p.account?.verified),
+        hasPassword: Boolean(p.account?.passwordHash),
         dob: p.dob,
         age: computeAge(p.dob),
         gender: p.gender,
@@ -683,7 +793,13 @@ router.put('/patients/:id', async (req, res, next) => {
       data.name = String(name).trim();
     }
     if (email !== undefined) {
-      data.email = email ? String(email).trim() : null;
+      if (email === '' || email === null) {
+        data.email = null;
+      } else if (typeof email !== 'string' || !isValidEmail(email)) {
+        throw new ApiError(400, 'Please enter a valid email address', 'INVALID_EMAIL');
+      } else {
+        data.email = normalizeEmail(email);
+      }
     }
     if (city !== undefined) {
       data.city = city ? String(city).trim() : null;
@@ -731,6 +847,33 @@ router.put('/patients/:id', async (req, res, next) => {
               data: { mobile, verified: true, acceptedPolicyAt: existing.account.acceptedPolicyAt || new Date() },
             });
           }
+        }
+      }
+    }
+
+    if (data.email !== undefined && targetAccountId) {
+      const targetAccount = await prisma.account.findUnique({ where: { id: targetAccountId } });
+      if (targetAccount && targetAccount.role === 'PATIENT') {
+        const primary = await prisma.patient.findFirst({
+          where: { accountId: targetAccountId },
+          orderBy: { createdAt: 'asc' },
+          select: { id: true },
+        });
+        const isPrimary = !primary || primary.id === existing.id;
+        const shouldSync = isPrimary || (!targetAccount.email && data.email);
+        if (shouldSync) {
+          if (data.email) {
+            const conflict = await prisma.account.findFirst({
+              where: { email: { equals: data.email, mode: 'insensitive' }, id: { not: targetAccountId } },
+            });
+            if (conflict) {
+              throw new ApiError(409, `Email "${data.email}" is already linked to another account`, 'EMAIL_TAKEN');
+            }
+          }
+          await prisma.account.update({
+            where: { id: targetAccountId },
+            data: { email: data.email },
+          });
         }
       }
     }
@@ -792,18 +935,28 @@ router.delete('/patients/:id', async (req, res, next) => {
     for (const appt of existing.appointments) {
       if (['CONFIRMED', 'PENDING_PAYMENT'].includes(appt.status)) {
         // eslint-disable-next-line no-await-in-loop
-        await cancelAppointment(appt).catch(() => {});
+        await cancelAppointment(appt);
         endConsultationRoom(appt.id, { completed: false, message: 'This consultation was cancelled.' });
-        if (appt.payment?.status === 'SUCCESS' && appt.payment.gateway === 'razorpay' && Number(appt.payment.amount) > 0) {
-          // eslint-disable-next-line no-await-in-loop
-          const refundStatus = await reconcileCancelledRefund(appt.id);
-          if (refundStatus === 'failed') {
-            throw new ApiError(409, 'Resolve the patient’s paid appointment refund before deleting this profile.', 'REFUND_UNRESOLVED');
-          }
+      }
+      if (
+        ['CONFIRMED', 'PENDING_PAYMENT', 'CANCELLED'].includes(appt.status) &&
+        appt.payment?.status === 'SUCCESS' &&
+        appt.payment.gateway === 'razorpay' &&
+        Number(appt.payment.amount) > 0
+      ) {
+        // eslint-disable-next-line no-await-in-loop
+        const refundStatus = await reconcileCancelledRefund(appt.id);
+        if (!['processed', 'not_needed'].includes(refundStatus)) {
+          throw new ApiError(
+            409,
+            'Resolve the patient’s paid appointment refund before deleting this profile.',
+            'REFUND_UNRESOLVED'
+          );
         }
       }
     }
 
+    let accountDeleted = false;
     await prisma.$transaction(async (tx) => {
       await tx.account.updateMany({
         where: { activePatientId: existing.id },
@@ -823,7 +976,10 @@ router.delete('/patients/:id', async (req, res, next) => {
       });
 
       const apptIds = existing.appointments.map((a) => a.id);
-      const slotIds = existing.appointments.map((a) => a.slotId).filter(Boolean);
+      const slotIds = existing.appointments
+        .filter((a) => ['CONFIRMED', 'PENDING_PAYMENT'].includes(a.status))
+        .map((a) => a.slotId)
+        .filter(Boolean);
       if (apptIds.length > 0) {
         await tx.document.deleteMany({ where: { appointmentId: { in: apptIds } } });
         await tx.report.deleteMany({ where: { appointmentId: { in: apptIds } } });
@@ -834,7 +990,11 @@ router.delete('/patients/:id', async (req, res, next) => {
       }
       if (slotIds.length > 0) {
         await tx.slot.updateMany({
-          where: { id: { in: slotIds }, status: { in: ['BOOKED', 'LOCKED'] } },
+          where: {
+            id: { in: slotIds },
+            status: { in: ['BOOKED', 'LOCKED'] },
+            appointments: { none: { status: { in: ['PENDING_PAYMENT', 'CONFIRMED'] } } },
+          },
           data: { status: 'AVAILABLE', lockedAt: null, lockExpiresAt: null },
         });
       }
@@ -857,9 +1017,18 @@ router.delete('/patients/:id', async (req, res, next) => {
           await tx.query.deleteMany({ where: { accountId: existing.accountId } });
           await tx.auditLog.updateMany({ where: { accountId: existing.accountId }, data: { accountId: null } });
           await tx.account.delete({ where: { id: existing.accountId } });
+          accountDeleted = true;
         }
       }
     });
+
+    if (accountDeleted && existing.accountId) {
+      try {
+        disconnectAccountConsultations(existing.accountId);
+      } catch {
+        // ignore if socket server not active
+      }
+    }
 
     await audit(req.account.id, 'ADMIN_PATIENT_DELETED', {
       patientId: existing.id,
@@ -1021,7 +1190,7 @@ router.post('/appointments/book', async (req, res, next) => {
       return { slot: bookedSlot, fullAppt: loaded };
     });
 
-    // 6. Send In-App Message Box & WhatsApp Notifications to Patient and Doctor
+    // 6. Send In-App Message Box Notifications to Patient and Doctor
     try {
       await ensureBookingConfirmationMessages({
         appointmentId: fullAppt.id,
@@ -1033,32 +1202,6 @@ router.post('/appointments/book', async (req, res, next) => {
       });
     } catch (msgErr) {
       console.warn('[admin book] message box error:', msgErr.message);
-    }
-
-    try {
-      const patientMobile = patient.mobile || fullAppt.patient?.account?.mobile;
-      if (patientMobile) {
-        await sendAppointmentConfirmation(patientMobile, {
-          appointmentId: fullAppt.id,
-          doctorName: doctor.name,
-          start: slot.start,
-          mode,
-          patientName: patient.name,
-          meetingUrl: fullAppt.videoLink,
-        });
-      }
-      if (doctor.account?.mobile) {
-        await sendDoctorAppointmentNotification(doctor.account.mobile, {
-          appointmentId: fullAppt.id,
-          doctorName: doctor.name,
-          patientName: patient.name,
-          start: slot.start,
-          mode,
-          meetingUrl: fullAppt.videoLink,
-        });
-      }
-    } catch (notifErr) {
-      console.warn('[admin book] whatsapp notification error:', notifErr.message);
     }
 
     broadcastSlotChange(doctor.id, slot.start, { slotId: slot.id, status: 'BOOKED' });
@@ -1414,33 +1557,6 @@ router.put('/promo-codes/:id', async (req, res, next) => {
   }
 });
 
-// ---- Support tickets ----
-router.get('/tickets', async (req, res, next) => {
-  try {
-    const { status } = req.query;
-    const tickets = await prisma.ticket.findMany({
-      where: { ...(status ? { status: String(status) } : {}) },
-      include: { account: true },
-      orderBy: { createdAt: 'desc' },
-    });
-    res.json({ tickets });
-  } catch (err) {
-    next(err);
-  }
-});
-
-router.post('/tickets/:id/resolve', async (req, res, next) => {
-  try {
-    const ticket = await prisma.ticket.update({
-      where: { id: req.params.id },
-      data: { status: 'RESOLVED', resolvedAt: new Date() },
-    });
-    res.json({ ticket });
-  } catch (err) {
-    next(err);
-  }
-});
-
 // ---- Clinical queries (route/reassign) ----
 router.get('/queries', async (req, res, next) => {
   try {
@@ -1470,7 +1586,76 @@ router.post('/queries/:id/reassign', async (req, res, next) => {
   }
 });
 
-const RESERVED_CONFIG_PREFIXES = [revokedSessionPrefix, 'patient_extra_', 'patient_readings_', 'patient_docs_'];
+const RESERVED_CONFIG_PREFIXES = [
+  revokedSessionPrefix,
+  passwordChangedPrefix,
+  PARTNER_APP_PREFIX,
+  'internal:pwreset:',
+  'patient_extra_',
+  'patient_readings_',
+  'patient_docs_',
+];
+
+// ---- Partner Network Applications ("Join ArogyaDisha Network") ----
+router.get('/partner-applications', async (req, res, next) => {
+  try {
+    const rows = await prisma.config.findMany({
+      where: { key: { startsWith: PARTNER_APP_PREFIX } },
+      select: { key: true, value: true },
+    });
+    const applications = rows
+      .map((r) => r.value)
+      .filter(Boolean)
+      .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+    const pendingCount = applications.filter((a) => a.status === 'PENDING').length;
+    res.json({ applications, total: applications.length, pendingCount });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/partner-applications/:id/status', async (req, res, next) => {
+  try {
+    const { status, adminNote } = req.body || {};
+    const nextStatus = String(status || '').toUpperCase();
+    if (!['PENDING', 'REVIEWING', 'APPROVED', 'REJECTED'].includes(nextStatus)) {
+      throw new ApiError(400, 'Status must be PENDING, REVIEWING, APPROVED, or REJECTED', 'INVALID_STATUS');
+    }
+    const key = `${PARTNER_APP_PREFIX}${req.params.id}`;
+    const existing = await prisma.config.findUnique({ where: { key } });
+    if (!existing?.value) {
+      throw new ApiError(404, 'Partner application not found', 'NOT_FOUND');
+    }
+    const updated = {
+      ...existing.value,
+      status: nextStatus,
+      adminNote: typeof adminNote === 'string' ? adminNote.trim().slice(0, 500) : existing.value.adminNote || null,
+      reviewedBy: req.account.id,
+      updatedAt: new Date().toISOString(),
+    };
+    await prisma.config.update({ where: { key }, data: { value: updated } });
+    await audit(req.account.id, 'PARTNER_APPLICATION_UPDATED', {
+      applicationId: updated.id,
+      reference: updated.reference,
+      status: nextStatus,
+    });
+    res.json({ application: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/partner-applications/:id', async (req, res, next) => {
+  try {
+    const key = `${PARTNER_APP_PREFIX}${req.params.id}`;
+    const { count } = await prisma.config.deleteMany({ where: { key } });
+    if (!count) throw new ApiError(404, 'Partner application not found', 'NOT_FOUND');
+    await audit(req.account.id, 'PARTNER_APPLICATION_DELETED', { applicationId: req.params.id });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
 
 function isReservedConfigKey(key) {
   return RESERVED_CONFIG_PREFIXES.some((prefix) => String(key || '').startsWith(prefix));

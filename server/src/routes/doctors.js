@@ -277,6 +277,14 @@ router.get('/:id/slots', requireAuth, async (req, res, next) => {
       return res.status(400).json({ error: { message: 'Invalid date', code: 'INVALID_DATE' } });
     }
 
+    const doctor = await prisma.doctor.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, active: true },
+    });
+    if (!doctor || !doctor.active) {
+      return res.status(404).json({ error: { message: 'Doctor not found', code: 'NOT_FOUND' } });
+    }
+
     const dayStartIst = new Date(`${dateStr}T00:00:00.000+05:30`);
     const dayEndIst = new Date(`${dateStr}T23:59:59.999+05:30`);
 

@@ -63,13 +63,47 @@ function isAllowedSocketOrigin(req, corsOrigin) {
   return false;
 }
 
+function isAllowedOriginValue(origin, allowed) {
+  if (!origin) return true;
+  const allowedList = Array.isArray(allowed) ? allowed : [allowed];
+  if (allowedList.includes(origin)) return true;
+  try {
+    const incoming = new URL(origin);
+    const altHost = incoming.hostname.startsWith('www.')
+      ? incoming.hostname.slice(4)
+      : `www.${incoming.hostname}`;
+    const altOrigin = `${incoming.protocol}//${altHost}${incoming.port ? `:${incoming.port}` : ''}`;
+    if (allowedList.includes(altOrigin)) return true;
+    if (env.nodeEnv !== 'production') {
+      if (
+        incoming.hostname === 'localhost' ||
+        incoming.hostname === '127.0.0.1' ||
+        /^192\.168\.\d{1,3}\.\d{1,3}$/.test(incoming.hostname) ||
+        /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(incoming.hostname) ||
+        /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(incoming.hostname)
+      ) {
+        return true;
+      }
+    }
+  } catch {
+    // ignore malformed origin
+  }
+  return false;
+}
+
 const MAX_SLOT_ROOMS_PER_SOCKET = 25;
 
 function initIo(server, corsOrigin) {
   // eslint-disable-next-line global-require
   const { Server } = require('socket.io');
   ioInstance = new Server(server, {
-    cors: { origin: corsOrigin, credentials: true },
+    cors: {
+      origin(origin, callback) {
+        if (isAllowedOriginValue(origin, corsOrigin)) return callback(null, Boolean(origin));
+        return callback(null, false);
+      },
+      credentials: true,
+    },
     allowRequest(req, accept) {
       accept(null, isAllowedSocketOrigin(req, corsOrigin));
     },

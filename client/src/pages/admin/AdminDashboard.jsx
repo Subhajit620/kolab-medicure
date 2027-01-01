@@ -6,7 +6,9 @@ import { ConfirmProvider } from '../../components/ConfirmDialog';
 import PatientWelcomePopup from '../../components/patient/PatientWelcomeBanner';
 import OverviewPanel from './panels/OverviewPanel';
 import DoctorsPanel from './panels/DoctorsPanel';
+import AllPatientsPanel from './panels/AllPatientsPanel';
 import PatientsAndBookingPanel from './panels/PatientsAndBookingPanel';
+import PartnerApplicationsPanel from './panels/PartnerApplicationsPanel';
 import SlotsPanel from './panels/SlotsPanel';
 import AppointmentsPanel from './panels/AppointmentsPanel';
 import PrescriptionsPanel from './panels/PrescriptionsPanel';
@@ -16,6 +18,7 @@ import PromoCodesPanel from './panels/PromoCodesPanel';
 const ICONS = {
   overview: 'M4 13h6V4H4v9Zm0 7h6v-5H4v5Zm10 0h6V11h-6v9Zm0-16v5h6V4h-6Z',
   doctors: 'M4 4v5a4 4 0 0 0 8 0V4M8 13v3a4 4 0 0 0 8 0v-2m0 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0Z',
+  allPatients: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm14 14v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
   patients: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM19 8v6M22 11h-6',
   slots: 'M7 3v3M17 3v3M4 8h16M5 6h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z',
   appointments: 'M12 8v5l3 2M4 12a8 8 0 1 1 3.05 6.29M4 12v5m0-5H2m2 5 3.5-1',
@@ -54,11 +57,18 @@ const NAV_GROUPS = [
     title: 'Clinical Operations',
     items: [
       {
+        key: 'all-patients',
+        label: 'All Patients',
+        desc: 'Browse, search, view, edit & export every registered patient',
+        icon: ICONS.allPatients,
+        badgeKey: 'patients',
+        Component: AllPatientsPanel,
+      },
+      {
         key: 'patients',
         label: 'Patients & Book',
-        desc: 'Register family profiles & schedule visits',
+        desc: 'Register walk-ins, schedule visits & video links',
         icon: ICONS.patients,
-        badgeKey: 'patients',
         Component: PatientsAndBookingPanel,
       },
       {
@@ -89,6 +99,15 @@ const NAV_GROUPS = [
         icon: ICONS.doctors,
         badgeKey: 'doctors',
         Component: DoctorsPanel,
+      },
+      {
+        key: 'partner-applications',
+        label: 'Partner Requests',
+        desc: 'Review Join ArogyaDisha Network applications',
+        icon: ICONS.patients,
+        badgeKey: 'partnerApps',
+        alertBadge: true,
+        Component: PartnerApplicationsPanel,
       },
       {
         key: 'slots',
@@ -144,6 +163,7 @@ export default function AdminDashboard() {
         api.get('/admin/prescriptions'),
         api.get('/admin/payments'),
         api.get('/admin/promo-codes'),
+        api.get('/admin/partner-applications'),
       ]);
       setCounts({
         patients: results[0].status === 'fulfilled' ? (results[0].value.data.patients || []).length : undefined,
@@ -152,6 +172,7 @@ export default function AdminDashboard() {
         prescriptions: results[3].status === 'fulfilled' ? (results[3].value.data.prescriptions || []).length : undefined,
         payments: results[4].status === 'fulfilled' ? (results[4].value.data.payments || []).length : undefined,
         promos: results[5].status === 'fulfilled' ? (results[5].value.data.promoCodes || []).filter((p) => p.active).length : undefined,
+        partnerApps: results[6].status === 'fulfilled' ? (results[6].value.data.pendingCount || 0) : undefined,
       });
     } catch {
       // ignore passive badge fetch failure

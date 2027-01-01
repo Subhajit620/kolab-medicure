@@ -10,13 +10,13 @@ const { serialize, sendConsultationJoin } = require('./appointments');
 const { askGenAi } = require('../integrations/genAi');
 const { protectedFileUrl } = require('../integrations/storage');
 const videoService = require('../services/video/videoService');
-const { sendAppointmentConfirmation } = require('../integrations/whatsapp');
 const { ensureBookingConfirmationMessages } = require('../utils/appointmentMessages');
 const { broadcastSlotChange, broadcastConsultationEvent, endConsultationRoom } = require('../realtime/io');
 const { consultationRole, consultationPath } = require('../utils/consultationAccess');
+const { normalizeEmail, isValidEmail } = require('../utils/email');
 
 const router = express.Router();
-router.use(optionalAuth);
+router.use(requireAuth, requireRole('DOCTOR'));
 
 async function currentDoctor(req) {
   if (!req.account) {
@@ -251,10 +251,37 @@ router.put('/me', async (req, res, next) => {
       if (composed) data.name = composed;
     }
 
-    const updated = await prisma.doctor.update({
-      where: { id: doctor.id },
-      data,
-      include: { account: true, speciality: true },
+    if (data.email !== undefined) {
+      if (data.email === '' || data.email === null) {
+        data.email = null;
+      } else if (!isValidEmail(data.email)) {
+        throw new ApiError(400, 'Please enter a valid email address', 'INVALID_EMAIL');
+      } else {
+        data.email = normalizeEmail(data.email);
+      }
+    }
+
+    if (data.email && doctor.accountId) {
+      const conflict = await prisma.account.findFirst({
+        where: { email: { equals: data.email, mode: 'insensitive' }, id: { not: doctor.accountId } },
+      });
+      if (conflict) {
+        throw new ApiError(409, 'This email address is already linked to another account.', 'EMAIL_TAKEN');
+      }
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      if (data.email !== undefined && doctor.accountId) {
+        await tx.account.update({
+          where: { id: doctor.accountId },
+          data: { email: data.email },
+        });
+      }
+      return tx.doctor.update({
+        where: { id: doctor.id },
+        data,
+        include: { account: true, speciality: true },
+      });
     });
     await audit(req.account.id, 'DOCTOR_PROFILE_UPDATED', { doctorId: doctor.id, rejectedFields: rejected });
     res.json({ doctor: serializeDoctorProfile(updated), rejectedFields: rejected });
@@ -444,7 +471,7 @@ router.post('/appointments/:id/prescription', async (req, res, next) => {
   }
 });
 
-/** Doctor accepts appointment -> generates video room & meeting URL and sends WhatsApp notification to patient */
+/** Doctor accepts appointment -> generates video room & meeting URL and posts confirmation to Message Box */
 router.post('/appointments/:id/accept', async (req, res, next) => {
   try {
     const doctor = await currentDoctor(req);
@@ -472,24 +499,6 @@ router.post('/appointments/:id/accept', async (req, res, next) => {
       });
     } catch (msgErr) {
       console.error('[doctorPortal] Message Box confirmation failed:', msgErr.message);
-    }
-
-    // Send WhatsApp notification
-    try {
-      const account = await prisma.account.findUnique({ where: { id: updated.patient?.accountId } });
-      const patientMobile = updated.patient?.mobile || account?.mobile;
-      if (patientMobile) {
-        await sendAppointmentConfirmation(patientMobile, {
-          appointmentId: updated.id,
-          patientName: updated.patient?.name,
-          doctorName: doctor.name,
-          start: updated.slot?.start,
-          mode: updated.mode,
-          meetingUrl: updated.videoLink,
-        });
-      }
-    } catch (notifErr) {
-      console.error('[doctorPortal] WhatsApp notification failed:', notifErr.message);
     }
 
     broadcastSlotChange(doctor.id, updated.slot.start, { slotId: updated.slotId, status: 'BOOKED' });

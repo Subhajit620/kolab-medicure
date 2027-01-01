@@ -12,13 +12,6 @@
  * two accounts (one ADMIN, one accidentally PATIENT) - see auth.js, which
  * now normalizes before every account lookup/creation, and admin.js's
  * reserved-mobile check, which compares normalized values on both sides.
- *
- * Note: this is deliberately a *different* canonical form from
- * integrations/aisensy.js's toAiSensyRecipient() (which strips the '+' -
- * that's what the AiSensy/Meta APIs want on the wire). Account identity and
- * "the shape a WhatsApp API call needs" are separate concerns; each
- * integration still normalizes again at send time regardless of how the
- * number is stored here.
  */
 function normalizeMobile(input) {
   let digits = String(input || '').replace(/[^\d]/g, '');

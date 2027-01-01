@@ -5,9 +5,14 @@ const prisma = require('../db/prisma');
 const { ApiError } = require('../utils/errors');
 
 const revokedSessionPrefix = 'internal:revoked-session:';
+const passwordChangedPrefix = 'internal:pw-changed:';
 
 function signSession(account) {
-  return jwt.sign({ sub: account.id, role: account.role }, env.jwtSecret, { expiresIn: '7d', jwtid: randomUUID() });
+  return jwt.sign(
+    { sub: account.id, role: account.role, iatMs: Date.now() },
+    env.jwtSecret,
+    { expiresIn: '7d', jwtid: randomUUID() }
+  );
 }
 
 async function verifySession(token) {
@@ -22,11 +27,34 @@ async function verifySession(token) {
   const hash = createHash('sha256').update(token).digest('hex');
   const id = `${revokedSessionPrefix}${+expiresAt}:${hash}`;
   if (await isSessionRevoked(id)) return null;
+  if (await isTokenInvalidatedByPasswordChange(payload)) return null;
   return { id, accountId: payload.sub, expiresAt };
 }
 
 async function isSessionRevoked(id) {
   return Boolean(await prisma.config.findUnique({ where: { key: id }, select: { key: true } }));
+}
+
+async function isTokenInvalidatedByPasswordChange(payload) {
+  const key = `${passwordChangedPrefix}${payload.sub}`;
+  const rec = await prisma.config.findUnique({ where: { key }, select: { value: true } });
+  const changedAtMs = Number(rec?.value?.changedAtMs || 0);
+  if (!changedAtMs) return false;
+  const issuedAtMs = Number.isFinite(Number(payload.iatMs))
+    ? Number(payload.iatMs)
+    : Number(payload.iat || 0) * 1000;
+  return issuedAtMs < changedAtMs;
+}
+
+async function markPasswordChanged(accountId, client = prisma) {
+  if (!accountId || typeof client?.config?.upsert !== 'function') return;
+  const key = `${passwordChangedPrefix}${accountId}`;
+  const value = { changedAtMs: Date.now() };
+  await client.config.upsert({
+    where: { key },
+    create: { key, value },
+    update: { value },
+  });
 }
 
 async function revokeSession({ id }) {
@@ -137,5 +165,6 @@ async function optionalAuth(req, res, next) {
 
 module.exports = {
   signSession, verifySession, isSessionRevoked, revokeSession, revokedSessionPrefix,
+  passwordChangedPrefix, markPasswordChanged,
   extractRequestToken, setSessionCookie, clearSessionCookie, requireAuth, optionalAuth, requireRole,
 };

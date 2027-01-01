@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
 const request = require('supertest');
 const { createApp } = require('../src/app');
 const prisma = require('../src/db/prisma');
@@ -11,21 +12,43 @@ function uniqueMobile() {
   return `+919${digits}`;
 }
 
-/** Logs a fresh patient account in via the real OTP flow and returns a cookie-persisting agent. */
+function uniqueEmail(prefix = 'patient') {
+  return `${prefix}.${crypto.randomBytes(5).toString('hex')}@arogyadisha.test`;
+}
+
+/**
+ * Provisions a fresh patient account (with no family profiles yet, matching
+ * active-patient test fixtures) and logs in via password auth, returning a
+ * cookie-persisting Supertest agent.
+ */
 async function loginAsNewPatient() {
   const agent = request.agent(app);
   const mobile = uniqueMobile();
+  const email = uniqueEmail('patient');
+  const password = 'TestPassword@123';
+  const passwordHash = await bcrypt.hash(password, 10);
 
-  const reqRes = await agent.post('/api/auth/otp/request').send({ mobile });
-  if (reqRes.status !== 200) throw new Error(`otp/request failed: ${JSON.stringify(reqRes.body)}`);
-  const { otpId, devCode } = reqRes.body;
+  await prisma.account.create({
+    data: {
+      mobile,
+      email,
+      passwordHash,
+      role: 'PATIENT',
+      verified: true,
+      acceptedPolicyAt: new Date(),
+    },
+  });
 
-  const verifyRes = await agent.post('/api/auth/otp/verify').send({ otpId, code: devCode });
-  if (verifyRes.status !== 200) throw new Error(`otp/verify failed: ${JSON.stringify(verifyRes.body)}`);
+  const loginRes = await agent.post('/api/auth/login').send({
+    identifier: mobile,
+    password,
+    role: 'PATIENT',
+  });
+  if (loginRes.status !== 200) {
+    throw new Error(`login failed: ${JSON.stringify(loginRes.body)}`);
+  }
 
-  await agent.post('/api/auth/accept-policy').send();
-
-  return { agent, mobile, account: verifyRes.body.account };
+  return { agent, mobile, email, password, account: loginRes.body.account };
 }
 
 async function makeSpecialityAndDoctor(overrides = {}) {
@@ -64,6 +87,7 @@ module.exports = {
   app,
   prisma,
   uniqueMobile,
+  uniqueEmail,
   loginAsNewPatient,
   makeSpecialityAndDoctor,
   makeFutureSlot,

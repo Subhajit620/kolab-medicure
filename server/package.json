@@ -12,6 +12,7 @@
     "prisma:deploy": "prisma migrate deploy",
     "prisma:push": "prisma db push",
     "seed": "node prisma/seed.js",
+    "test:email": "node scripts/test-email.js",
     "pretest": "node scripts/migrate-test-db.js",
     "test": "cross-env NODE_ENV=test jest --runInBand"
   },

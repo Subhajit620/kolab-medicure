@@ -33,7 +33,7 @@ const ROLE_COPY = {
   },
   ADMIN: {
     badge: 'ArogyaDisha Admin Console',
-    subtitle: 'Welcome back to the operations console. Doctors, slots, appointments, and support tickets are ready.',
+    subtitle: 'Welcome back to the operations console. Patients, doctors, slots, appointments, and partner requests are ready.',
     fallbackName: 'Admin',
   },
 };

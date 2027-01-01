@@ -1,5 +1,5 @@
 const prisma = require('../db/prisma');
-const { formatMeetingUrl } = require('../integrations/whatsapp');
+const { formatMeetingUrl } = require('./consultationAccess');
 const { broadcastConsultationEventToRole } = require('../realtime/io');
 
 function cleanDoctorName(name) {

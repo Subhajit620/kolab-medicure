@@ -6,6 +6,7 @@ const STATUS_BADGE = {
   PAID: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   CAPTURED: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   SUCCESS: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  CREATED: 'bg-amber-50 text-amber-700 border-amber-200',
   PENDING: 'bg-amber-50 text-amber-700 border-amber-200',
   REFUNDED: 'bg-sky-50 text-sky-700 border-sky-200',
   FAILED: 'bg-rose-50 text-rose-700 border-rose-200',
@@ -56,7 +57,7 @@ export default function PaymentsPanel() {
 
   const summary = useMemo(() => {
     const paid = payments.filter((p) => ['PAID', 'CAPTURED', 'SUCCESS'].includes(String(p.status || '').toUpperCase()));
-    const pending = payments.filter((p) => String(p.status || '').toUpperCase() === 'PENDING');
+    const pending = payments.filter((p) => ['CREATED', 'PENDING'].includes(String(p.status || '').toUpperCase()));
     const refunded = payments.filter((p) => String(p.status || '').toUpperCase() === 'REFUNDED');
     return {
       totalCollected: paid.reduce((sum, p) => sum + Number(p.amount || 0), 0),
@@ -71,7 +72,8 @@ export default function PaymentsPanel() {
     return payments.filter((p) => {
       const st = String(p.status || '').toUpperCase();
       if (statusFilter === 'PAID' && !['PAID', 'CAPTURED', 'SUCCESS'].includes(st)) return false;
-      if (statusFilter !== 'ALL' && statusFilter !== 'PAID' && st !== statusFilter) return false;
+      if (statusFilter === 'PENDING' && !['CREATED', 'PENDING'].includes(st)) return false;
+      if (statusFilter !== 'ALL' && statusFilter !== 'PAID' && statusFilter !== 'PENDING' && st !== statusFilter) return false;
       if (!q) return true;
       return (
         (p.appointment?.patient?.name || '').toLowerCase().includes(q) ||

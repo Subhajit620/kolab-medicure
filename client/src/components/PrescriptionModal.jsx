@@ -107,7 +107,7 @@ export default function PrescriptionModal({ isOpen, onClose, appointment, patien
                   Official Medical Prescription Slip
                 </h3>
                 <p className="text-[11px] text-slate-400 truncate font-mono">
-                  Ref: TM-RX-{(appointment.id || '').slice(0, 8).toUpperCase()} &middot; Digitally Authenticated
+                  Ref: AD-RX-{(appointment.id || '').slice(0, 8).toUpperCase()} &middot; Digitally Authenticated
                 </p>
               </div>
             </div>
@@ -159,7 +159,7 @@ export default function PrescriptionModal({ isOpen, onClose, appointment, patien
                   Digital Healthcare Platform for the Nation
                 </p>
                 <p className="text-[10.5px] text-slate-400">
-                  Compliance: Telemedicine Practice Guidelines (NMC / BoG) &middot; Reg: #TM-GOV-2026
+                  Compliance: Telemedicine Practice Guidelines (NMC / BoG) &middot; Reg: #AD-GOV-2026
                 </p>
               </div>
 

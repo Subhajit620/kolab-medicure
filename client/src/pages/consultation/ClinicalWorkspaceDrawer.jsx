@@ -137,15 +137,22 @@ export default function ClinicalWorkspaceDrawer({
     if (!isDoctor || !appointment?.id || !rx || hydratedApptRef.current === `${appointment.id}:${rx.id || ''}`) return;
     hydratedApptRef.current = `${appointment.id}:${rx.id || ''}`;
     if (Array.isArray(rx.medicines) && rx.medicines.length > 0) {
-      setMedicines(rx.medicines.map((m) => ({
-        form: m.form || '',
-        name: m.name || '',
-        dosage: m.dosage || '',
-        frequency: m.frequency || '1-0-1',
-        foodRelation: m.foodRelation || 'After Food (Post-prandial)',
-        duration: m.duration || '5 Days',
-        instructions: m.instructions || '',
-      })));
+      setMedicines(rx.medicines.map((m) => {
+        const foodRel = m.foodRelation || 'After Food (Post-prandial)';
+        let rawInst = String(m.instructions || '').trim();
+        if (foodRel && rawInst.startsWith(foodRel)) {
+          rawInst = rawInst.slice(foodRel.length).replace(/^\s*-\s*/, '').trim();
+        }
+        return {
+          form: m.form || '',
+          name: m.name || '',
+          dosage: m.dosage || '',
+          frequency: m.frequency || '1-0-1',
+          foodRelation: foodRel,
+          duration: m.duration || '5 Days',
+          instructions: rawInst,
+        };
+      }));
     }
     if (rx.notes) {
       const diagMatch = rx.notes.match(/\[PROVISIONAL DIAGNOSIS\]\n([\s\S]*?)(?:\n\n\[|$)/);

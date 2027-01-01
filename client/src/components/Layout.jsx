@@ -20,13 +20,6 @@ export default function Layout() {
     else navigate('/patient');
   };
 
-  const roleBadge =
-    account?.role === 'DOCTOR'
-      ? { label: 'Specialist Workspace', color: 'bg-teal-50 text-teal-700 border-teal-200' }
-      : account?.role === 'ADMIN'
-      ? { label: 'Admin Control Center', color: 'bg-slate-900 text-emerald-400 border-slate-800' }
-      : { label: 'Patient Health Portal', color: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
-
   const displayName =
     account?.role === 'PATIENT'
       ? activePatient?.name || account?.mobile
@@ -64,15 +57,6 @@ export default function Layout() {
             {account && inPatientPortal && (
               <div className="hidden sm:flex items-center pl-3.5 border-l border-slate-200">
                 <span className="text-xs font-medium text-slate-500">Patient Portal</span>
-              </div>
-            )}
-
-            {account && !inPatientPortal && (
-              <div className="hidden lg:flex items-center gap-2.5 pl-3.5 border-l border-slate-200">
-                <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-medium border ${roleBadge.color}`}>
-                  <span className="h-1.5 w-1.5 rounded-full bg-teal-600" />
-                  {roleBadge.label}
-                </span>
               </div>
             )}
           </div>

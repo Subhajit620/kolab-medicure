@@ -137,6 +137,7 @@ export default function Login() {
   // Patient registration state
   const [regName, setRegName] = useState('');
   const [regMobile, setRegMobile] = useState('');
+  const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regConfirm, setRegConfirm] = useState('');
   const [regGender, setRegGender] = useState('MALE');
@@ -144,6 +145,21 @@ export default function Login() {
   const [regCity, setRegCity] = useState('');
   const [regConsent, setRegConsent] = useState(true);
   const [showRegPassword, setShowRegPassword] = useState(false);
+
+  // Forgot / Regenerate Password via Email (Doctor & Patient)
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotStep, setForgotStep] = useState('email'); // 'email' | 'verify'
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotResetId, setForgotResetId] = useState('');
+  const [forgotMaskedEmail, setForgotMaskedEmail] = useState('');
+  const [forgotDevCode, setForgotDevCode] = useState('');
+  const [forgotCode, setForgotCode] = useState('');
+  const [forgotNewPassword, setForgotNewPassword] = useState('');
+  const [forgotConfirmPassword, setForgotConfirmPassword] = useState('');
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
+  const [forgotCooldown, setForgotCooldown] = useState(0);
+  const [copiedGeneratedPwd, setCopiedGeneratedPwd] = useState(false);
+  const [successMsg, setSuccessMsg] = useState('');
 
   // Policy acceptance step (for pre-existing accounts without policy timestamp)
   const [needsPolicy, setNeedsPolicy] = useState(false);
@@ -166,7 +182,10 @@ export default function Login() {
         : 'login';
     setRole(nextRole);
     setMode(nextMode);
+    setForgotOpen(false);
+    setForgotStep('email');
     setError('');
+    setSuccessMsg('');
   }, [searchParams]);
 
   useEffect(() => {
@@ -181,9 +200,12 @@ export default function Login() {
     setRole(nextRole);
     const nextMode = nextRole === 'PATIENT' ? mode : 'login';
     setMode(nextMode);
+    setForgotOpen(false);
+    setForgotStep('email');
     setIdentifier('');
     setPassword('');
     setError('');
+    setSuccessMsg('');
     const nextParams = { role: ROLE_CONFIG[nextRole].param };
     if (nextRole === 'PATIENT' && nextMode === 'register') {
       nextParams.mode = 'register';
@@ -193,12 +215,172 @@ export default function Login() {
 
   const switchMode = (nextMode) => {
     setMode(nextMode);
+    setForgotOpen(false);
+    setForgotStep('email');
     setError('');
+    setSuccessMsg('');
     const nextParams = { role: 'patient' };
     if (nextMode === 'register') {
       nextParams.mode = 'register';
     }
     setSearchParams(nextParams, { replace: true, state });
+  };
+
+  useEffect(() => {
+    if (forgotCooldown <= 0) return undefined;
+    const t = setTimeout(() => setForgotCooldown((s) => Math.max(0, s - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [forgotCooldown]);
+
+  const resetForgotState = () => {
+    setForgotStep('email');
+    setForgotResetId('');
+    setForgotMaskedEmail('');
+    setForgotDevCode('');
+    setForgotCode('');
+    setForgotNewPassword('');
+    setForgotConfirmPassword('');
+    setShowForgotPassword(false);
+    setForgotCooldown(0);
+    setCopiedGeneratedPwd(false);
+  };
+
+  const openForgotPassword = () => {
+    setForgotOpen(true);
+    setForgotEmail('');
+    resetForgotState();
+    setError('');
+    setSuccessMsg('');
+  };
+
+  const closeForgotPassword = () => {
+    setForgotOpen(false);
+    resetForgotState();
+    setError('');
+  };
+
+  const generateStrongPassword = () => {
+    const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const lower = 'abcdefghijkmnopqrstuvwxyz';
+    const digits = '23456789';
+    const sym = '@#$!';
+    const secureIndex = (len) => {
+      if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+        const arr = new Uint32Array(1);
+        window.crypto.getRandomValues(arr);
+        return arr[0] % len;
+      }
+      return Math.floor(Math.random() * len);
+    };
+    const pick = (str) => str[secureIndex(str.length)];
+    const pwd = `Arogya${pick(upper)}${pick(lower)}${pick(sym)}${pick(digits)}${pick(digits)}${pick(digits)}`;
+    setForgotNewPassword(pwd);
+    setForgotConfirmPassword(pwd);
+    setShowForgotPassword(true);
+    setCopiedGeneratedPwd(false);
+  };
+
+  const copyGeneratedPassword = async () => {
+    if (!forgotNewPassword) return;
+    try {
+      await navigator.clipboard.writeText(forgotNewPassword);
+      setCopiedGeneratedPwd(true);
+      setTimeout(() => setCopiedGeneratedPwd(false), 2500);
+    } catch {
+      // Clipboard API unavailable
+    }
+  };
+
+  const requestForgotCode = async (cleanEmail) => {
+    setBusy(true);
+    try {
+      const res = await api.post('/auth/forgot-password/request', {
+        email: cleanEmail,
+        role,
+      });
+      setForgotResetId(res.data.resetId || '');
+      setForgotMaskedEmail(res.data.maskedEmail || cleanEmail);
+      setForgotDevCode(res.data.devCode || '');
+      setForgotCode('');
+      setForgotCooldown(Number(res.data.resendCooldownSeconds || 30));
+      setForgotStep('verify');
+      return { ok: true, maskedEmail: res.data.maskedEmail || cleanEmail };
+    } catch (err) {
+      setError(apiErrorMessage(err));
+      return { ok: false };
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleForgotRequest = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccessMsg('');
+    const cleanEmail = forgotEmail.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      setError('Please enter your valid registered email address.');
+      return;
+    }
+    await requestForgotCode(cleanEmail);
+  };
+
+  const handleForgotResend = async () => {
+    if (busy || forgotCooldown > 0) return;
+    setError('');
+    setSuccessMsg('');
+    const cleanEmail = forgotEmail.trim().toLowerCase();
+    if (!cleanEmail) {
+      setForgotStep('email');
+      return;
+    }
+    const result = await requestForgotCode(cleanEmail);
+    if (result.ok) {
+      setSuccessMsg(`A fresh 6-digit code was sent to ${result.maskedEmail}.`);
+    }
+  };
+
+  const handleForgotReset = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccessMsg('');
+    if (!forgotResetId) {
+      setError('Reset session expired. Please request a new verification code.');
+      setForgotStep('email');
+      return;
+    }
+    if (!forgotCode.trim() || forgotCode.trim().length < 6) {
+      setError('Please enter the 6-digit verification code sent to your email.');
+      return;
+    }
+    if (forgotNewPassword.length < 6) {
+      setError('New password must be at least 6 characters long.');
+      return;
+    }
+    if (forgotNewPassword !== forgotConfirmPassword) {
+      setError('Passwords do not match. Please re-enter carefully.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.post('/auth/forgot-password/reset', {
+        resetId: forgotResetId,
+        code: forgotCode.trim(),
+        newPassword: forgotNewPassword,
+      });
+      setForgotOpen(false);
+      resetForgotState();
+      setPassword('');
+      setSuccessMsg(res.data?.message || 'Password updated successfully. You can now sign in.');
+    } catch (err) {
+      const code = err?.response?.data?.error?.code;
+      setError(apiErrorMessage(err));
+      if (code === 'RESET_MAX_ATTEMPTS' || code === 'RESET_CODE_EXPIRED' || code === 'INVALID_RESET_SESSION') {
+        setForgotCode('');
+      }
+    } finally {
+      setBusy(false);
+    }
   };
 
   const redirectAfterAuth = async (accountRole) => {
@@ -271,6 +453,7 @@ export default function Login() {
     setError('');
 
     const cleanName = regName.trim();
+    const cleanEmail = regEmail.trim().toLowerCase();
     const digits = regMobile.replace(/[^\d]/g, '').replace(/^0+/, '');
     const mobile10 = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
 
@@ -280,6 +463,10 @@ export default function Login() {
     }
     if (mobile10.length !== 10) {
       setError('Please enter a valid 10-digit mobile number.');
+      return;
+    }
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      setError('Please enter a valid email address (used for password recovery).');
       return;
     }
     if (regPassword.length < 6) {
@@ -300,6 +487,7 @@ export default function Login() {
       const res = await api.post('/auth/register', {
         name: cleanName,
         mobile: `+91${mobile10}`,
+        email: cleanEmail,
         password: regPassword,
         gender: regGender,
         age: regAge ? Number(regAge) : undefined,
@@ -642,7 +830,9 @@ export default function Login() {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-1">
                     <h2 className="text-xl sm:text-2xl font-bold text-slate-900 font-display tracking-tight">
-                      {role === 'PATIENT'
+                      {forgotOpen
+                        ? 'Reset & Regenerate Password'
+                        : role === 'PATIENT'
                         ? mode === 'register'
                           ? 'Create Patient Account'
                           : 'Patient Sign In'
@@ -651,9 +841,13 @@ export default function Login() {
                         : 'Admin Console Sign In'}
                     </h2>
                     <p className="text-xs sm:text-sm text-slate-600">
-                      {role === 'PATIENT'
+                      {forgotOpen
+                        ? forgotStep === 'email'
+                          ? `Enter your registered ${role === 'DOCTOR' ? 'Doctor' : 'Patient'} email ID to receive a 6-digit reset code.`
+                          : `Enter the verification code sent to ${forgotMaskedEmail || 'your email'} and set or regenerate a new password.`
+                        : role === 'PATIENT'
                         ? mode === 'register'
-                          ? 'Register with your mobile number and password to start booking.'
+                          ? 'Register with your mobile number, email ID, and password to start booking.'
                           : 'Sign in with your registered mobile number and password.'
                         : role === 'DOCTOR'
                         ? 'Enter the Doctor ID (or mobile) and password provided by Admin.'
@@ -661,7 +855,7 @@ export default function Login() {
                     </p>
                   </div>
 
-                  {role === 'PATIENT' && !needsPolicy && (
+                  {role === 'PATIENT' && !needsPolicy && !forgotOpen && (
                     <div className="inline-flex rounded-xl bg-sky-50 border border-sky-200/80 p-1 shrink-0">
                       <button
                         type="button"
@@ -688,6 +882,21 @@ export default function Login() {
                     </div>
                   )}
                 </div>
+
+                {/* Success Banner */}
+                <AnimatePresence>
+                  {successMsg && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -6, height: 0 }}
+                      animate={{ opacity: 1, y: 0, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      className="text-xs sm:text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-2xl px-4 py-3 overflow-hidden font-medium flex items-start gap-2"
+                    >
+                      <span className="shrink-0 mt-0.5">✓</span>
+                      <span>{successMsg}</span>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
 
                 {/* Error Banner */}
                 <AnimatePresence>
@@ -735,6 +944,177 @@ export default function Login() {
                       {busy ? 'Activating Account…' : 'Continue to Dashboard →'}
                     </button>
                   </div>
+                ) : forgotOpen && role !== 'ADMIN' ? (
+                  /* Forgot / Regenerate Password Flow via Registered Email */
+                  forgotStep === 'email' ? (
+                    <form className="space-y-4" onSubmit={handleForgotRequest}>
+                      <div className="rounded-2xl bg-sky-50/50 border border-sky-100 p-4 sm:p-5 space-y-3.5">
+                        <div>
+                          <label className="label text-slate-700">Registered Email Address *</label>
+                          <input
+                            type="email"
+                            className="input bg-white py-3 text-sm font-medium rounded-xl border-slate-200 focus:border-sky-500"
+                            placeholder={role === 'DOCTOR' ? 'e.g. dr.priya@clinic.com' : 'e.g. name@example.com'}
+                            value={forgotEmail}
+                            onChange={(e) => setForgotEmail(e.target.value)}
+                            autoComplete="email"
+                            required
+                          />
+                          <p className="text-[11px] text-slate-500 mt-1.5">
+                            We will send a 6-digit verification code to this email so you can regenerate your password.
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={busy}
+                        className="w-full min-h-[48px] rounded-xl bg-sky-700 hover:bg-sky-800 disabled:opacity-60 text-white py-3 text-sm font-bold shadow-sm hover:shadow-md transition-all cursor-pointer"
+                      >
+                        {busy ? 'Sending Reset Code…' : 'Send Verification Code →'}
+                      </button>
+
+                      <p className="text-center text-xs text-slate-500">
+                        Remembered your password?{' '}
+                        <button
+                          type="button"
+                          onClick={closeForgotPassword}
+                          className="font-bold text-sky-700 hover:text-sky-900 hover:underline cursor-pointer"
+                        >
+                          Back to Sign In
+                        </button>
+                      </p>
+                    </form>
+                  ) : (
+                    <form className="space-y-4" onSubmit={handleForgotReset}>
+                      <div className="rounded-2xl bg-sky-50/50 border border-sky-100 p-4 sm:p-5 space-y-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/90 border border-sky-200/80 px-3 py-2 text-xs text-slate-600">
+                          <span className="min-w-0 truncate">
+                            Code sent to <strong className="text-slate-900">{forgotMaskedEmail || forgotEmail}</strong>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleForgotResend}
+                            disabled={busy || forgotCooldown > 0}
+                            className="font-bold text-sky-700 hover:text-sky-900 disabled:text-slate-400 disabled:no-underline hover:underline cursor-pointer shrink-0"
+                          >
+                            {forgotCooldown > 0 ? `Resend in ${forgotCooldown}s` : 'Resend code'}
+                          </button>
+                        </div>
+
+                        {forgotDevCode && (
+                          <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
+                            Dev mode code: <strong className="font-mono tracking-widest">{forgotDevCode}</strong>
+                          </div>
+                        )}
+
+                        <div>
+                          <label className="label text-slate-700">6-Digit Email Verification Code *</label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={6}
+                            autoComplete="one-time-code"
+                            className="input bg-white py-2.5 text-center font-mono text-base tracking-[0.35em] font-bold rounded-xl border-slate-200 focus:border-sky-500"
+                            placeholder="000000"
+                            value={forgotCode}
+                            onChange={(e) => setForgotCode(e.target.value.replace(/[^\d]/g, '').slice(0, 6))}
+                            required
+                          />
+                        </div>
+
+                        <div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                            <label className="label text-slate-700 !mb-0">New Password *</label>
+                            <div className="flex items-center gap-2.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={generateStrongPassword}
+                                className="text-[11px] font-bold text-sky-700 hover:text-sky-900 hover:underline cursor-pointer"
+                              >
+                                Regenerate Strong Password
+                              </button>
+                              {forgotNewPassword && (
+                                <button
+                                  type="button"
+                                  onClick={copyGeneratedPassword}
+                                  className="text-[11px] font-bold text-emerald-700 hover:text-emerald-900 hover:underline cursor-pointer"
+                                >
+                                  {copiedGeneratedPwd ? 'Copied!' : 'Copy'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <div className="relative">
+                            <input
+                              type={showForgotPassword ? 'text' : 'password'}
+                              autoComplete="new-password"
+                              className="input bg-white py-2.5 pr-10 text-sm rounded-xl border-slate-200 focus:border-sky-500"
+                              placeholder="Min 6 characters"
+                              value={forgotNewPassword}
+                              onChange={(e) => {
+                                setForgotNewPassword(e.target.value);
+                                setCopiedGeneratedPwd(false);
+                              }}
+                              minLength={6}
+                              required
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowForgotPassword((v) => !v)}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-sky-700 cursor-pointer"
+                              aria-label={showForgotPassword ? 'Hide password' : 'Show password'}
+                            >
+                              <EyeIcon open={showForgotPassword} />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="label text-slate-700">Confirm New Password *</label>
+                          <input
+                            type={showForgotPassword ? 'text' : 'password'}
+                            autoComplete="new-password"
+                            className="input bg-white py-2.5 text-sm rounded-xl border-slate-200 focus:border-sky-500"
+                            placeholder="Re-enter new password"
+                            value={forgotConfirmPassword}
+                            onChange={(e) => setForgotConfirmPassword(e.target.value)}
+                            minLength={6}
+                            required
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={busy}
+                        className="w-full min-h-[48px] rounded-xl bg-sky-700 hover:bg-sky-800 disabled:opacity-60 text-white py-3 text-sm font-bold shadow-sm hover:shadow-md transition-all cursor-pointer"
+                      >
+                        {busy ? 'Updating Password…' : 'Update Password →'}
+                      </button>
+
+                      <div className="flex items-center justify-between text-xs text-slate-500 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            resetForgotState();
+                            setError('');
+                            setSuccessMsg('');
+                          }}
+                          className="font-semibold text-slate-600 hover:text-sky-800 hover:underline cursor-pointer"
+                        >
+                          &larr; Change email
+                        </button>
+                        <button
+                          type="button"
+                          onClick={closeForgotPassword}
+                          className="font-bold text-sky-700 hover:text-sky-900 hover:underline cursor-pointer"
+                        >
+                          Back to Sign In
+                        </button>
+                      </div>
+                    </form>
+                  )
                 ) : role === 'PATIENT' && mode === 'register' ? (
                   /* Patient Registration Form */
                   <form className="space-y-4" onSubmit={handleRegister}>
@@ -751,19 +1131,34 @@ export default function Login() {
                         />
                       </div>
 
-                      <div>
-                        <label className="label text-slate-700">Mobile Number *</label>
-                        <div className="flex rounded-xl bg-white border border-slate-200 overflow-hidden focus-within:ring-2 focus-within:ring-sky-500/20 focus-within:border-sky-500 transition-all">
-                          <div className="flex items-center gap-1.5 px-3 bg-sky-50/80 text-xs sm:text-sm font-bold text-sky-900 border-r border-slate-200 select-none shrink-0">
-                            <span>+91</span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="label text-slate-700">Mobile Number *</label>
+                          <div className="flex rounded-xl bg-white border border-slate-200 overflow-hidden focus-within:ring-2 focus-within:ring-sky-500/20 focus-within:border-sky-500 transition-all">
+                            <div className="flex items-center gap-1.5 px-3 bg-sky-50/80 text-xs sm:text-sm font-bold text-sky-900 border-r border-slate-200 select-none shrink-0">
+                              <span>+91</span>
+                            </div>
+                            <input
+                              type="tel"
+                              maxLength={10}
+                              className="min-w-0 w-full flex-1 bg-transparent px-3 py-2.5 text-sm font-semibold text-slate-900 focus:outline-none placeholder:text-slate-400 placeholder:font-normal"
+                              placeholder="10-digit mobile"
+                              value={regMobile}
+                              onChange={(e) => setRegMobile(e.target.value.replace(/[^\d]/g, '').slice(0, 10))}
+                              required
+                            />
                           </div>
+                        </div>
+
+                        <div>
+                          <label className="label text-slate-700">Email Address *</label>
                           <input
-                            type="tel"
-                            maxLength={10}
-                            className="min-w-0 w-full flex-1 bg-transparent px-3 py-2.5 text-sm font-semibold text-slate-900 focus:outline-none placeholder:text-slate-400 placeholder:font-normal"
-                            placeholder="10-digit mobile number"
-                            value={regMobile}
-                            onChange={(e) => setRegMobile(e.target.value.replace(/[^\d]/g, '').slice(0, 10))}
+                            type="email"
+                            className="input bg-white py-2.5 text-sm font-medium rounded-xl border-slate-200 focus:border-sky-500"
+                            placeholder="name@example.com"
+                            value={regEmail}
+                            onChange={(e) => setRegEmail(e.target.value)}
+                            autoComplete="email"
                             required
                           />
                         </div>
@@ -907,7 +1302,7 @@ export default function Login() {
                       ) : (
                         <div>
                           <label className="label text-slate-700">
-                            {role === 'ADMIN' ? 'Admin UID' : 'Doctor ID or Mobile Number'}
+                            {role === 'ADMIN' ? 'Admin UID' : 'Doctor ID, Mobile, or Email'}
                           </label>
                           <input
                             type="text"
@@ -915,7 +1310,7 @@ export default function Login() {
                             placeholder={
                               role === 'ADMIN'
                                 ? 'Enter Admin UID'
-                                : 'e.g. DOC001 or registered mobile number'
+                                : 'e.g. DOC001, mobile number, or email'
                             }
                             value={identifier}
                             onChange={(e) => setIdentifier(e.target.value)}
@@ -926,7 +1321,18 @@ export default function Login() {
                       )}
 
                       <div>
-                        <label className="label text-slate-700">Password</label>
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <label className="label text-slate-700 !mb-0">Password</label>
+                          {role !== 'ADMIN' && (
+                            <button
+                              type="button"
+                              onClick={openForgotPassword}
+                              className="text-xs font-bold text-sky-700 hover:text-sky-900 hover:underline cursor-pointer"
+                            >
+                              Forgot password?
+                            </button>
+                          )}
+                        </div>
                         <div className="relative">
                           <input
                             type={showPassword ? 'text' : 'password'}
@@ -991,7 +1397,7 @@ export default function Login() {
                 <div className="bg-sky-50/75 border border-sky-200/70 rounded-2xl p-3.5 text-xs text-slate-600 text-center leading-relaxed">
                   {role === 'DOCTOR' ? (
                     <>
-                      <span className="font-bold text-slate-900">Need Doctor credentials?</span> Doctor accounts are created by the Platform Administrator. Contact Admin to obtain or reset your Doctor ID &amp; password.
+                      <span className="font-bold text-slate-900">Need Doctor credentials?</span> Doctor accounts are created by the Platform Administrator. Forgot your password? Use <span className="font-semibold text-sky-800">Forgot password?</span> above with your registered email to regenerate it anytime.
                     </>
                   ) : role === 'ADMIN' ? (
                     <>

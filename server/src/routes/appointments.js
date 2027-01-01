@@ -7,7 +7,6 @@ const { requireActivePatient } = require('../middleware/activePatient');
 const { evaluatePromo } = require('../utils/promo');
 const { createOrder, fetchPayment, isMockOrder, verifyPaymentSignature } = require('../integrations/payment');
 const { uploadFile, protectedFileUrl } = require('../integrations/storage');
-const { formatMeetingUrl, sendAppointmentConfirmation, sendDoctorAppointmentNotification } = require('../integrations/whatsapp');
 const { ensureBookingConfirmationMessages } = require('../utils/appointmentMessages');
 const { broadcastSlotChange, broadcastConsultationEvent, endConsultationRoom } = require('../realtime/io');
 const { audit } = require('../utils/audit');
@@ -18,6 +17,7 @@ const { computeAge } = require('../utils/age');
 const {
   consultationRole,
   consultationPath,
+  formatMeetingUrl,
   consultationWindow,
   consultationIceServers,
   ensureConsultationPolicyAccepted,
@@ -341,39 +341,6 @@ async function confirmAppointment(appt, gatewayPaymentId) {
     });
   } catch (msgErr) {
     console.warn('[MessageBox] Could not insert confirmation message:', msgErr.message);
-  }
-
-  try {
-    // 1. Send confirmation to Patient
-    const patientAccount = await prisma.account.findUnique({ where: { id: finalAppt.patient?.accountId } });
-    const patientMobile = finalAppt.patient?.mobile || patientAccount?.mobile;
-    if (patientMobile) {
-      await sendAppointmentConfirmation(patientMobile, {
-        appointmentId: finalAppt.id,
-        doctorName: finalAppt.doctor?.name,
-        start: finalAppt.slot?.start,
-        mode: finalAppt.mode,
-        patientName: finalAppt.patient?.name,
-        meetingUrl: finalAppt.videoLink,
-      });
-    }
-
-    // 2. Send notification to Doctor
-    if (finalAppt.doctor?.accountId) {
-      const doctorAccount = await prisma.account.findUnique({ where: { id: finalAppt.doctor.accountId } });
-      if (doctorAccount?.mobile) {
-        await sendDoctorAppointmentNotification(doctorAccount.mobile, {
-          appointmentId: finalAppt.id,
-          doctorName: finalAppt.doctor?.name,
-          patientName: finalAppt.patient?.name,
-          start: finalAppt.slot?.start,
-          mode: finalAppt.mode,
-          meetingUrl: finalAppt.videoLink,
-        });
-      }
-    }
-  } catch (err) {
-    console.warn('[WhatsApp] Could not send appointment confirmations:', err.message);
   }
 
   try {
@@ -703,23 +670,6 @@ router.patch('/:id/accept', requireAuth, requireRole('DOCTOR'), async (req, res,
       });
     } catch (msgErr) {
       console.error('[appointments] Message Box confirmation error:', msgErr.message);
-    }
-
-    try {
-      const account = await prisma.account.findUnique({ where: { id: updated.patient?.accountId } });
-      const patientMobile = updated.patient?.mobile || account?.mobile;
-      if (patientMobile) {
-        await sendAppointmentConfirmation(patientMobile, {
-          appointmentId: updated.id,
-          patientName: updated.patient?.name,
-          doctorName: updated.doctor?.name,
-          start: updated.slot?.start,
-          mode: updated.mode,
-          meetingUrl: updated.videoLink,
-        });
-      }
-    } catch (notifErr) {
-      console.error('[appointments] WhatsApp confirmation error:', notifErr.message);
     }
 
     broadcastSlotChange(updated.doctorId, updated.slot.start, { slotId: updated.slotId, status: 'BOOKED' });

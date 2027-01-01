@@ -14,7 +14,7 @@ const doctorRoutes = require('./routes/doctors');
 const appointmentRoutes = require('./routes/appointments');
 const paymentRoutes = require('./routes/payments');
 const queryRoutes = require('./routes/queries');
-const supportRoutes = require('./routes/support');
+const networkRoutes = require('./routes/network');
 const doctorPortalRoutes = require('./routes/doctorPortal');
 const adminRoutes = require('./routes/admin');
 const uploadRoutes = require('./routes/uploads');
@@ -68,6 +68,22 @@ function createApp() {
 
   app.use(cookieParser());
 
+  // Tell search engines never to index private API, upload, portal, or consultation room endpoints.
+  app.use((req, res, next) => {
+    if (
+      req.path.startsWith('/api') ||
+      req.path.startsWith('/uploads') ||
+      req.path.startsWith('/consultation') ||
+      req.path.startsWith('/patient') ||
+      req.path.startsWith('/doctor') ||
+      req.path.startsWith('/admin') ||
+      req.path === '/home'
+    ) {
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    }
+    next();
+  });
+
   // The payment webhook needs the raw request body to verify its
   // signature, so it must be wired up *before* the global json parser.
   app.use('/api/payments/webhook', express.raw({ type: 'application/json', limit: '2mb' }));
@@ -86,25 +102,9 @@ function createApp() {
   app.use('/api/doctors', doctorRoutes);
   app.use('/api/appointments', appointmentRoutes);
   app.use('/api/queries', queryRoutes);
-  app.use('/api/support', supportRoutes);
+  app.use('/api/network', networkRoutes);
   app.use('/api/doctor', doctorPortalRoutes);
   app.use('/api/admin', adminRoutes);
-
-  // Tell search engines never to index private API, upload, portal, or consultation room endpoints.
-  app.use((req, res, next) => {
-    if (
-      req.path.startsWith('/api') ||
-      req.path.startsWith('/uploads') ||
-      req.path.startsWith('/consultation') ||
-      req.path.startsWith('/patient') ||
-      req.path.startsWith('/doctor') ||
-      req.path.startsWith('/admin') ||
-      req.path === '/home'
-    ) {
-      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
-    }
-    next();
-  });
 
   // Serve built frontend (client/dist) and SPA fallback for routes like /consultation/:id
   const clientDist = path.join(__dirname, '..', '..', 'client', 'dist');

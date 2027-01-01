@@ -1,4 +1,4 @@
-// Medicure Teleconsult — Prisma schema
+// ArogyaDisha Teleconsult — Prisma schema
 // PostgreSQL. Run `npm run prisma:migrate` inside /server to apply.
 
 generator client {
@@ -54,6 +54,7 @@ enum PaymentStatus {
 model Account {
   id               String       @id @default(uuid())
   mobile           String       @unique
+  email            String?      @unique
   loginId          String?      @unique
   passwordHash     String?
   role             Role         @default(PATIENT)

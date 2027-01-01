@@ -134,7 +134,7 @@ export default function Messages() {
                   return <span key={idx}>{part}</span>;
                 })}
               </div>
-              {hasVideoLink && (
+              {hasVideoLink && appointment?.status === 'CONFIRMED' && (
                 <div className="mt-2 pt-2 border-t border-slate-100">
                   <Link to={`/consultation/${id}`} className="btn-primary !py-1.5 !px-3 text-xs">
                     <PatientIcon name="video" className="h-3.5 w-3.5" />

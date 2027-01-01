@@ -4,6 +4,7 @@ const { requireAuth, requireRole } = require('../middleware/auth');
 const { audit } = require('../utils/audit');
 const { ApiError } = require('../utils/errors');
 const { computeAge } = require('../utils/age');
+const { normalizeEmail, isValidEmail } = require('../utils/email');
 
 const router = express.Router();
 router.use(requireAuth, requireRole('PATIENT'));
@@ -54,12 +55,20 @@ router.post('/', async (req, res, next) => {
       throw new ApiError(400, 'Date of birth cannot be in the future', 'DOB_IN_FUTURE');
     }
 
+    let cleanEmail = null;
+    if (typeof email === 'string' && email.trim()) {
+      if (!isValidEmail(email)) {
+        throw new ApiError(400, 'Please enter a valid email address', 'INVALID_EMAIL');
+      }
+      cleanEmail = normalizeEmail(email);
+    }
+
     const patient = await prisma.patient.create({
       data: {
         accountId: req.account.id,
         name: name.trim(),
         mobile: typeof mobile === 'string' && mobile.trim() ? mobile.trim() : null,
-        email: typeof email === 'string' && email.trim() ? email.trim() : null,
+        email: cleanEmail,
         dob: dobDate,
         gender,
         state: typeof state === 'string' && state.trim() ? state.trim() : null,
@@ -69,10 +78,18 @@ router.post('/', async (req, res, next) => {
 
     // First patient registered on the account becomes active automatically.
     let account = req.account;
-    if (!account.activePatientId) {
+    const accountPatch = {};
+    if (!account.activePatientId) accountPatch.activePatientId = patient.id;
+    if (!account.email && cleanEmail) {
+      const conflict = await prisma.account.findFirst({
+        where: { email: { equals: cleanEmail, mode: 'insensitive' }, id: { not: account.id } },
+      });
+      if (!conflict) accountPatch.email = cleanEmail;
+    }
+    if (Object.keys(accountPatch).length > 0) {
       account = await prisma.account.update({
         where: { id: account.id },
-        data: { activePatientId: patient.id },
+        data: accountPatch,
       });
     }
 
@@ -98,7 +115,15 @@ router.put('/:id', async (req, res, next) => {
       data.name = name.trim();
     }
     if (mobile !== undefined) data.mobile = typeof mobile === 'string' && mobile.trim() ? mobile.trim() : null;
-    if (email !== undefined) data.email = typeof email === 'string' && email.trim() ? email.trim() : null;
+    if (email !== undefined) {
+      if (email === '' || email === null) {
+        data.email = null;
+      } else if (typeof email !== 'string' || !isValidEmail(email)) {
+        throw new ApiError(400, 'Please enter a valid email address', 'INVALID_EMAIL');
+      } else {
+        data.email = normalizeEmail(email);
+      }
+    }
     if (gender !== undefined) {
       if (!GENDERS.includes(gender)) throw new ApiError(400, 'Invalid gender', 'INVALID_GENDER');
       data.gender = gender;
@@ -114,7 +139,35 @@ router.put('/:id', async (req, res, next) => {
       if (dobDate.getTime() > Date.now()) throw new ApiError(400, 'Date of birth cannot be in the future', 'DOB_IN_FUTURE');
       data.dob = dobDate;
     }
-    const patient = await prisma.patient.update({ where: { id: existing.id }, data });
+
+    // Only sync Account.email (the login account's password recovery email) when
+    // editing the primary (oldest) profile or when Account.email is currently empty.
+    const primaryPatient = await prisma.patient.findFirst({
+      where: { accountId: req.account.id },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true },
+    });
+    const isPrimary = !primaryPatient || primaryPatient.id === existing.id;
+    const shouldSyncAccountEmail = data.email !== undefined && (isPrimary || (!req.account.email && data.email));
+
+    if (shouldSyncAccountEmail && data.email) {
+      const conflict = await prisma.account.findFirst({
+        where: { email: { equals: data.email, mode: 'insensitive' }, id: { not: req.account.id } },
+      });
+      if (conflict) {
+        throw new ApiError(409, 'This email address is already linked to another account.', 'EMAIL_TAKEN');
+      }
+    }
+
+    const patient = await prisma.$transaction(async (tx) => {
+      if (shouldSyncAccountEmail) {
+        await tx.account.update({
+          where: { id: req.account.id },
+          data: { email: data.email },
+        });
+      }
+      return tx.patient.update({ where: { id: existing.id }, data });
+    });
     res.json({ patient: serialize(patient) });
   } catch (err) {
     next(err);

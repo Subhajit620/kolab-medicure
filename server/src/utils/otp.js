@@ -15,9 +15,4 @@ async function compareOtp(code, hash) {
   return bcrypt.compare(code, hash);
 }
 
-function generateTicketReference() {
-  const rand = crypto.randomBytes(3).toString('hex').toUpperCase();
-  return `MC-${rand}`;
-}
-
-module.exports = { generateOtp, hashOtp, compareOtp, generateTicketReference };
+module.exports = { generateOtp, hashOtp, compareOtp };
