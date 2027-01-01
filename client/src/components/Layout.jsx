@@ -132,7 +132,7 @@ export default function Layout() {
             <span className="h-2 w-2 rounded-full bg-emerald-500" />
             <span className="font-semibold text-slate-600">ArogyaDisha</span>
             <span>&middot;</span>
-            <span>{roleBadge.label}</span>
+            <span>{account?.role === 'ADMIN' ? 'Admin Portal' : account?.role === 'DOCTOR' ? 'Doctor Portal' : 'Patient Portal'}</span>
           </div>
           <div>
             256-Bit SSL Encrypted &middot; NMC Telemedicine Compliant
