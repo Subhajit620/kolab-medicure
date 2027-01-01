@@ -46,6 +46,9 @@ module.exports = {
   // to run live Razorpay checkout while storage/AI stay mocked).
   // Defaults to false in production so live services are never silently mocked.
   mockIntegrations: bool(process.env.MOCK_INTEGRATIONS, defaultMock),
+  // Pause online Razorpay checkout and confirm bookings immediately at ₹0 online.
+  // Set PAUSE_PAYMENTS=false when ready to enable Razorpay checkout again.
+  paymentPaused: bool(process.env.PAUSE_PAYMENTS, nodeEnv !== 'test'),
   mock: {
     payment: bool(process.env.MOCK_PAYMENT, bool(process.env.MOCK_INTEGRATIONS, defaultMock)),
     video: bool(process.env.MOCK_VIDEO, bool(process.env.MOCK_INTEGRATIONS, defaultMock)),

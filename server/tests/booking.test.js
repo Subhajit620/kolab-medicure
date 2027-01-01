@@ -190,6 +190,48 @@ describe('Slot lock + payment path', () => {
       .toMatchObject({ status: 'SUCCESS', gateway: 'complimentary', gatewayOrderId: null });
   });
 
+  test('when Razorpay payments are paused, paid bookings confirm immediately with no refund needed on cancel', async () => {
+    const originalPaused = env.paymentPaused;
+    env.paymentPaused = true;
+    try {
+      const { doctor } = await makeSpecialityAndDoctor({ fee: 599 });
+      const slot = await makeFutureSlot(doctor.id, { mode: 'VIDEO' });
+      const patient = await loginAsNewPatient();
+      await registerPatientProfile(patient.agent);
+
+      const preview = await patient.agent
+        .get('/api/appointments/promo/preview')
+        .query({ doctorId: doctor.id, mode: 'VIDEO' })
+        .expect(200);
+      expect(preview.body).toMatchObject({ paymentPaused: true, finalAmount: 0 });
+
+      const response = await patient.agent.post('/api/appointments/book')
+        .send({ doctorId: doctor.id, slotId: slot.id, mode: 'VIDEO', symptoms: 'Checkup' })
+        .expect(201);
+      expect(response.body).toMatchObject({
+        status: 'CONFIRMED',
+        amountDue: 0,
+        paymentRequired: false,
+        paymentPaused: true,
+      });
+      expect(response.body).not.toHaveProperty('order');
+
+      expect(await prisma.slot.findUnique({ where: { id: slot.id } })).toMatchObject({ status: 'BOOKED' });
+      expect(await prisma.payment.findUnique({ where: { appointmentId: response.body.appointmentId } }))
+        .toMatchObject({ status: 'SUCCESS', gateway: 'payment_paused', gatewayOrderId: null });
+
+      const { cancelAppointment } = require('../src/utils/appointmentTransitions');
+      const { reconcileCancelledRefund } = require('../src/utils/cancelledAppointmentRefund');
+      const bookedAppt = await prisma.appointment.findUnique({ where: { id: response.body.appointmentId } });
+      await cancelAppointment(bookedAppt);
+      const refundStatus = await reconcileCancelledRefund(bookedAppt.id);
+      expect(refundStatus).toBe('not_needed');
+      expect(await prisma.slot.findUnique({ where: { id: slot.id } })).toMatchObject({ status: 'AVAILABLE' });
+    } finally {
+      env.paymentPaused = originalPaused;
+    }
+  });
+
   test('a promo code updates the fee shown before commit, and an expired code is rejected', async () => {
     const { doctor } = await makeSpecialityAndDoctor({ fee: 1000 });
     await prisma.promoCode.create({

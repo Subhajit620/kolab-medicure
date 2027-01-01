@@ -8,6 +8,7 @@ async function reconcileCancelledRefund(appointmentId) {
       const payment = await tx.payment.findUnique({ where: { appointmentId } });
       if (payment?.status === 'REFUNDED') return 'processed';
       if (payment?.status !== 'SUCCESS' || Number(payment.amount) <= 0) return 'not_needed';
+      if (payment.gateway === 'payment_paused' || payment.gateway === 'complimentary') return 'not_needed';
       if (payment.gateway !== 'razorpay' || !payment.gatewayPaymentId) return 'manual';
 
       // Serialize refund attempts across callers. After acquiring the row lock,

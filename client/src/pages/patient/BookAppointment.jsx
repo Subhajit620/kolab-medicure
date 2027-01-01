@@ -304,6 +304,7 @@ export default function BookAppointment() {
   const step1Complete = date && doctorId && mode && slotId;
   const step2Complete = symptoms.trim().length >= 3;
   const canBook = !busy && (checkoutAttempt || (step1Complete && step2Complete && !fileError));
+  const paymentPaused = Boolean(checkoutAttempt?.paymentPaused ?? feeInfo?.paymentPaused);
   const checkoutQuote = checkoutAttempt
     ? {
         fee: checkoutAttempt.fee,
@@ -395,10 +396,16 @@ export default function BookAppointment() {
     } catch (err) {
       const code = err.response?.data?.error?.code;
       if (
-        ['PAYMENT_FAILED', 'PAYMENT_CONFLICT', 'ORDER_MISMATCH', 'PAYMENT_INVALID', 'PAYMENT_MISMATCH', 'RESERVATION_EXPIRED'].includes(code)
+        ['SLOT_UNAVAILABLE', 'DATE_BLOCKED', 'PAYMENT_FAILED', 'PAYMENT_CONFLICT', 'ORDER_MISMATCH', 'PAYMENT_INVALID', 'PAYMENT_MISMATCH', 'RESERVATION_EXPIRED'].includes(code)
       ) {
         setCheckoutAttempt(null);
+        setSlotId('');
         setStep(1);
+        if (date && doctorId && mode) {
+          api.get(`/doctors/${doctorId}/slots`, { params: { date, mode } })
+            .then((res) => setSlots(res.data.slots || []))
+            .catch(() => {});
+        }
       }
       setError(apiErrorMessage(err));
     } finally {
@@ -1049,7 +1056,7 @@ export default function BookAppointment() {
               onClick={() => setStep(3)}
               className="btn-primary w-full sm:w-auto px-5 sm:px-6"
             >
-              <span>Review &amp; checkout</span>
+              <span>{paymentPaused ? 'Review & confirm' : 'Review & checkout'}</span>
               <PatientIcon name="arrowRight" className="h-4 w-4" />
             </button>
           </div>
@@ -1131,6 +1138,7 @@ export default function BookAppointment() {
             )}
           </section>
 
+          {!paymentPaused && (
           <fieldset disabled={busy || Boolean(checkoutAttempt)} className="card space-y-4">
             <legend className="text-sm font-semibold text-slate-900">Promo code</legend>
 
@@ -1194,16 +1202,33 @@ export default function BookAppointment() {
               </div>
             </div>
           </fieldset>
+          )}
 
           {checkoutQuote && (
             <section className="card space-y-3">
-              <h3 className="text-sm font-semibold text-slate-900">Payment summary</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  {paymentPaused ? 'Booking & fee details' : 'Payment summary'}
+                </h3>
+                {paymentPaused && (
+                  <span className="inline-flex items-center rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-semibold text-sky-700">
+                    Online payment paused
+                  </span>
+                )}
+              </div>
+
+              {paymentPaused && (
+                <div className="rounded-lg border border-sky-200/80 bg-sky-50/70 px-3.5 py-2.5 text-xs text-sky-900">
+                  Online payment is temporarily paused. Your appointment will be confirmed immediately with <strong>₹0</strong> charged online.
+                </div>
+              )}
+
               <div className="space-y-2 text-sm text-slate-600 tabular-nums">
                 <div className="flex justify-between">
                   <span>Consultation fee</span>
                   <span className="font-medium text-slate-900">₹{Number(checkoutQuote.fee || 0).toFixed(2)}</span>
                 </div>
-                {checkoutQuote.discountAmount > 0 && (
+                {!paymentPaused && checkoutQuote.discountAmount > 0 && (
                   <div className="flex justify-between text-teal-700 font-medium">
                     <span>Promo discount ({appliedPromo})</span>
                     <span>− ₹{Number(checkoutQuote.discountAmount).toFixed(2)}</span>
@@ -1214,8 +1239,8 @@ export default function BookAppointment() {
                   <span className="font-medium text-teal-700">Free</span>
                 </div>
                 <div className="flex justify-between border-t border-slate-100 pt-2.5 text-base font-semibold text-slate-900">
-                  <span>Total payable</span>
-                  <span className="text-teal-800">₹{Number(checkoutQuote.finalAmount || 0).toFixed(2)}</span>
+                  <span>{paymentPaused ? 'Payable online now' : 'Total payable'}</span>
+                  <span className="text-teal-800">₹{Number(paymentPaused ? 0 : (checkoutQuote.finalAmount || 0)).toFixed(2)}</span>
                 </div>
               </div>
             </section>
@@ -1245,7 +1270,7 @@ export default function BookAppointment() {
                   </>
                 ) : (
                   <>
-                    <PatientIcon name="lock" className="h-4 w-4" />
+                    <PatientIcon name={paymentPaused ? 'check' : 'lock'} className="h-4 w-4" />
                     <span>
                       {checkoutAttempt?.paymentDetails
                         ? 'Check payment status'
@@ -1260,7 +1285,11 @@ export default function BookAppointment() {
 
             <p className="flex items-center justify-center gap-1.5 text-xs text-slate-400">
               <PatientIcon name="shield" className="h-3.5 w-3.5" />
-              <span>Encrypted &amp; private teleconsultation checkout</span>
+              <span>
+                {paymentPaused
+                  ? 'Instant appointment confirmation · Online payment temporarily paused'
+                  : 'Encrypted & private teleconsultation checkout'}
+              </span>
             </p>
           </div>
         </div>

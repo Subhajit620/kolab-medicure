@@ -116,7 +116,14 @@ router.get('/promo/preview', requireAuth, requireRole('PATIENT'), async (req, re
     if (!doctor || !doctor.active) throw new ApiError(400, 'doctorId is required and must be valid', 'INVALID_DOCTOR');
     const baseFee = mode === 'IN_CLINIC' ? doctor.clinicFee : doctor.fee;
     const evaluation = await evaluatePromo(typeof code === 'string' ? code : '', baseFee);
-    res.json({ fee: baseFee, ...evaluation, promo: undefined });
+    const paymentPaused = Boolean(env.paymentPaused);
+    res.json({
+      fee: baseFee,
+      ...evaluation,
+      ...(paymentPaused ? { discountAmount: 0, finalAmount: 0 } : {}),
+      paymentPaused,
+      promo: undefined,
+    });
   } catch (err) {
     next(err);
   }
@@ -169,7 +176,9 @@ router.post('/book', requireAuth, requireRole('PATIENT'), requireActivePatient, 
     const priorVisit = await prisma.appointment.findFirst({
       where: { patientId: req.activePatient.id, doctorId, status: { not: 'CANCELLED' } },
     });
-    const amountInPaise = Math.round(Number(evaluation.finalAmount) * 100);
+    const paymentPaused = Boolean(env.paymentPaused);
+    const amountInPaise = paymentPaused ? 0 : Math.round(Number(evaluation.finalAmount) * 100);
+    const requiresGateway = !paymentPaused && amountInPaise > 0;
     const now = new Date();
     const lockExpiresAt = new Date(Math.min(now.getTime() + env.rules.slotLockMinutes * 60_000, +slot.start));
     const appointment = await prisma.$transaction(async (tx) => {
@@ -190,9 +199,9 @@ router.post('/book', requireAuth, requireRole('PATIENT'), requireActivePatient, 
           payment: {
             create: {
               originalAmount: baseFee,
-              amount: amountInPaise / 100,
-              promoId: evaluation.promo?.id || null,
-              gateway: amountInPaise > 0 ? 'razorpay' : 'complimentary',
+              amount: requiresGateway ? amountInPaise / 100 : 0,
+              promoId: requiresGateway ? evaluation.promo?.id || null : null,
+              gateway: requiresGateway ? 'razorpay' : (paymentPaused && baseFee > 0 ? 'payment_paused' : 'complimentary'),
               status: 'CREATED',
             },
           },
@@ -203,7 +212,7 @@ router.post('/book', requireAuth, requireRole('PATIENT'), requireActivePatient, 
 
     let order;
     try {
-      if (amountInPaise > 0) {
+      if (requiresGateway) {
         order = await createOrder({ amountInPaise, receipt: appointment.id, notes: { appointmentId: appointment.id } });
         if (!order.id || Number(order.amount) !== amountInPaise || order.currency !== 'INR') {
           throw new ApiError(502, 'The payment provider returned an invalid order', 'INVALID_ORDER');
@@ -226,15 +235,16 @@ router.post('/book', requireAuth, requireRole('PATIENT'), requireActivePatient, 
     }
 
     if (order) broadcastSlotChange(doctorId, slot.start, { slotId, status: 'LOCKED' });
-    await audit(req.account.id, 'APPOINTMENT_BOOKING_STARTED', { appointmentId: appointment.id });
+    await audit(req.account.id, 'APPOINTMENT_BOOKING_STARTED', { appointmentId: appointment.id, paymentPaused });
 
     res.status(201).json({
       appointmentId: appointment.id,
       status: order ? 'PENDING_PAYMENT' : 'CONFIRMED',
       slotLockExpiresAt: lockExpiresAt,
       fee: baseFee,
-      discountAmount: evaluation.discountAmount,
-      amountDue: amountInPaise / 100,
+      discountAmount: requiresGateway ? evaluation.discountAmount : 0,
+      amountDue: requiresGateway ? amountInPaise / 100 : 0,
+      paymentPaused,
       paymentRequired: Boolean(order),
       ...(order && { order: { id: order.id, amount: order.amount, currency: order.currency, keyId: order.keyId, mocked: Boolean(order.mocked) } }),
     });
